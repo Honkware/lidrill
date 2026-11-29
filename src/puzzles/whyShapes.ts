@@ -38,7 +38,7 @@ const at = (fen: string, ucis: string[] = []): Chess | undefined => {
 // From and to as the board shows them: castling is king-to-rook in the
 // game's moves and king-two-squares from Stockfish, and the arrow follows
 // the king
-function ends(pos: Chess, uci: string): { orig: Key; dest: Key } | undefined {
+export function ends(pos: Chess, uci: string): { orig: Key; dest: Key } | undefined {
   const m = parseUci(uci)
   if (!m || !('from' in m) || !pos.isLegal(m)) return undefined
   const mover = pos.board.get(m.from)

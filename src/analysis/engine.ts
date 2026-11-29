@@ -41,6 +41,16 @@ export interface SearchResult {
   multipv: number
 }
 
+export interface StreamOptions {
+  depth?: number
+  multipv?: number
+  nodes?: number
+}
+
+export interface StreamHandle {
+  stop(): void
+}
+
 // One certification search: depth target, node cap, MultiPV, and
 // whether the hash is cleared first so a rerun is independent
 export interface CertifyOptions {
@@ -82,6 +92,9 @@ export class Engine {
   }
 
   private failed: () => void = () => {}
+  private streamGen = 0
+  private streaming = false
+  private streamStopSent = false
 
   private start(uci: UciEngine): UciEngine {
     uci.onLine(line => this.listener(line))
@@ -96,14 +109,25 @@ export class Engine {
   }
 
   private restarts = 0
+  private exhausted = false
+  private restarting: Promise<void> = Promise.resolve()
 
   // Start a fresh worker, a few times at most and not in a tight loop: a
   // build that can't run in this browser must not spin the page
   private restart() {
     this.uci.terminate?.()
-    if (!this.make || this.restarts >= 3) return
+    if (!this.make) return
+    if (this.restarts >= 3) {
+      this.exhausted = true
+      return
+    }
     const delay = 500 * 2 ** this.restarts++
-    setTimeout(() => (this.uci = this.start(this.make!())), delay)
+    this.restarting = new Promise<void>(resolve => {
+      setTimeout(() => {
+        this.uci = this.start(this.make!())
+        resolve()
+      }, delay)
+    })
   }
 
   // Ends the running search early (UCI stop): it still answers, so callers
@@ -115,23 +139,28 @@ export class Engine {
   // Wait until the worker has finished its startup handshake. Calling this
   // during app boot means the first real search starts from a warm engine.
   ready(): Promise<void> {
-    return this.queue.then(() =>
-      new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new EngineStalled('Stockfish did not become ready')), 5000)
-        this.listener = line => {
-          if (line === 'readyok') {
-            clearTimeout(timer)
-            resolve()
-          }
-        }
-        this.uci.send('isready')
-      }),
-    )
+    return this.queue
+      .then(() => this.restarting)
+      .then(
+        () =>
+          new Promise((resolve, reject) => {
+            if (this.exhausted) return reject(new EngineStalled('Stockfish worker exhausted restarts'))
+            const timer = setTimeout(() => reject(new EngineStalled('Stockfish did not become ready')), 5000)
+            this.listener = line => {
+              if (line === 'readyok') {
+                clearTimeout(timer)
+                resolve()
+              }
+            }
+            this.uci.send('isready')
+          }),
+      )
   }
 
   certify(fen: string, o: CertifyOptions): Promise<CertifiedRun> {
     const run = () =>
       new Promise<CertifiedRun>((resolve, reject) => {
+        if (this.exhausted) return reject(new EngineStalled(`Stockfish worker exhausted restarts on ${fen}`))
         const lines: CertifiedRun['lines'] = []
         let depth = 0
         let nodes = 0
@@ -177,19 +206,20 @@ export class Engine {
         this.uci.send('setoption name Clear Hash')
         this.uci.send('isready')
       })
-    const next = this.queue.then(run)
+    const next = this.queue.then(() => this.restarting).then(run)
     this.queue = next.catch(() => {})
     return next
   }
 
   search(fen: string, depth: number): Promise<SearchResult> {
-    return this.searchLines(fen, depth, 1).then(lines => lines[0] ?? { eval: { cp: 0 }, pv: [], depth: 0 })
+    return this.searchLines(fen, depth, 1).then(lines => lines[0] ?? { eval: { cp: 0 }, pv: [], depth: 0, multipv: 1 })
   }
 
   // The best `count` lines, best first (UCI MultiPV)
   searchLines(fen: string, depth: number, count: number): Promise<SearchResult[]> {
     const run = () =>
       new Promise<SearchResult[]>(resolve => {
+        if (this.exhausted) return resolve([])
         const lines: SearchResult[] = []
         this.listener = line => {
           if (line.startsWith('bestmove')) return resolve(lines.filter(Boolean))
@@ -200,9 +230,91 @@ export class Engine {
         this.uci.send(`position fen ${fen}`)
         this.uci.send(`go depth ${depth}`)
       })
-    const next = this.queue.then(run)
+    const next = this.queue.then(() => this.restarting).then(run)
     this.queue = next.catch(() => {})
     return next
+  }
+
+  // Streaming MultiPV search for interactive analysis. A new call or stop()
+  // aborts any prior stream immediately and skips superseded queued streams
+  // before they touch UCI.
+  stream(
+    fen: string,
+    opts: StreamOptions,
+    onUpdate: (lines: SearchResult[], depth: number) => void,
+    onDone?: () => void,
+  ): StreamHandle {
+    const gen = ++this.streamGen
+    if (this.streaming && !this.streamStopSent) {
+      this.streamStopSent = true
+      this.uci.send('stop')
+    }
+
+    let stopped = false
+    const aborted = () => stopped || gen !== this.streamGen
+    const multipv = Math.max(1, opts.multipv ?? 3)
+
+    const run = () =>
+      new Promise<void>(resolve => {
+        if (aborted()) return resolve()
+        if (this.exhausted) {
+          resolve()
+          onDone?.()
+          return
+        }
+        const lines: SearchResult[] = []
+        let depth = 0
+        this.streaming = true
+        this.streamStopSent = false
+
+        const finish = () => {
+          const wasAborted = aborted()
+          this.streaming = false
+          this.streamStopSent = false
+          this.listener = () => {}
+          this.failed = () => {}
+          resolve()
+          if (!wasAborted) onDone?.()
+        }
+
+        this.failed = finish
+        this.listener = line => {
+          if (line.startsWith('bestmove')) return finish()
+          if (aborted()) return
+          if (/ (lower|upper)bound(?:\s|$)/.test(line)) return
+          const parsed = parseInfo(line)
+          if (!parsed || parsed.multipv < 1 || parsed.multipv > multipv) return
+          if (parsed.depth < (lines[parsed.multipv - 1]?.depth ?? 0)) return
+          lines[parsed.multipv - 1] = parsed
+          if (parsed.multipv === 1) depth = Math.max(depth, parsed.depth)
+          if (!lines[0]) return
+          onUpdate(lines.slice(0, multipv).filter(Boolean), depth)
+        }
+
+        this.uci.send(`setoption name MultiPV value ${multipv}`)
+        this.uci.send(`position fen ${fen}`)
+        if (opts.nodes !== undefined && opts.depth !== undefined) {
+          this.uci.send(`go depth ${opts.depth} nodes ${opts.nodes}`)
+        } else if (opts.nodes !== undefined) {
+          this.uci.send(`go nodes ${opts.nodes}`)
+        } else {
+          this.uci.send(`go depth ${opts.depth ?? 20}`)
+        }
+      })
+
+    const next = this.queue.then(() => this.restarting).then(run)
+    this.queue = next.catch(() => {})
+
+    return {
+      stop: () => {
+        if (stopped) return
+        stopped = true
+        if (gen === this.streamGen && this.streaming && !this.streamStopSent) {
+          this.streamStopSent = true
+          this.uci.send('stop')
+        }
+      },
+    }
   }
 }
 

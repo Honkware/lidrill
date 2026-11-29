@@ -182,7 +182,7 @@ export async function syncAndAnalyze(
   signal: AbortSignal,
 ): Promise<void> {
   const now = new Date()
-  onStatus('Fetching games…')
+  onStatus('Fetching games...')
   const added = await sync(accounts)
   // Chess.com's name for no opening, kept by imports before it was dropped
   await db.games.filter(g => g.opening === 'Undefined').modify({ opening: '' })
@@ -195,7 +195,7 @@ export async function syncAndAnalyze(
   if (!(await db.practice.count())) await addPractice(await db.games.filter(g => g.analyzedAt !== undefined).toArray())
   if (accounts.lichessToken) await topUpExternal(accounts.lichessToken, profile, now)
 
-  onStatus(`Added ${added.lichess + added.chesscom} games. Analyzing…`)
+  onStatus(`Added ${added.lichess + added.chesscom} games. Analyzing...`)
   // Over the band cap a line is replay material, not a puzzle - drop
   // stored own-game puzzles the current band would never have generated.
   // A buried one keeps its row, or a later band could make it again.
@@ -214,7 +214,7 @@ export async function syncAndAnalyze(
     stale,
     getPool(),
     async (game, eng) => {
-      onStatus(`Rechecking analyzed games for puzzles, ${++rechecked} of ${stale.length}…`)
+      onStatus(`Rechecking analyzed games for puzzles, ${++rechecked} of ${stale.length}...`)
       await savePuzzles(await generatePuzzles(game, eng, genOpts), false)
       await db.games.update(game.id, { puzzlesVersion: GENERATOR_VERSION })
     },
@@ -227,20 +227,37 @@ export async function syncAndAnalyze(
 // "Why?" waits for nobody: background certification pauses while one runs
 let explaining = 0
 export const isExplaining = () => explaining > 0
+const explainingListeners = new Set<(active: boolean) => void>()
+export function onExplaining(cb: (active: boolean) => void): () => void {
+  explainingListeners.add(cb)
+  return () => {
+    explainingListeners.delete(cb)
+  }
+}
+function notifyExplaining(active: boolean) {
+  for (const cb of explainingListeners) {
+    try {
+      cb(active)
+    } catch (e) {
+      console.warn(e)
+    }
+  }
+}
 let backgroundBusy = false
 let cutShort = false
 export async function whileExplaining<T>(f: () => Promise<T>): Promise<T> {
-  explaining++
-  // Don't make the player wait behind a background search: stop it (and
-  // throw its result away)
-  if (backgroundBusy) {
-    cutShort = true
-    for (const e of getCertEngines()) e.stop()
-  }
+  ++explaining
   try {
+    if (explaining === 1) notifyExplaining(true)
+    // Don't make the player wait behind a background search: stop it (and
+    // throw its result away)
+    if (backgroundBusy) {
+      cutShort = true
+      for (const e of getCertEngines()) e.stop()
+    }
     return await f()
   } finally {
-    explaining--
+    if (--explaining === 0) notifyExplaining(false)
   }
 }
 
