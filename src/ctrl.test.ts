@@ -85,17 +85,23 @@ describe('a first visit', () => {
     await vi.waitFor(() => expect(ctrl.ownGames).toBe(true))
   })
 
-  it('cannot bury a sample, and keeps its explanation and arrows on a retry', async () => {
+  it('cannot bury a sample, hides retry on a clean solve, and keeps its explanation and arrows on a retry', async () => {
     const ctrl = await open('')
     const d = ctrl.drill!
     d.go(d.start)
     solve(d)
     await vi.waitFor(() => expect(ctrl.answered).toBe(true))
+    expect([ctrl.canBury, ctrl.canRetry]).toEqual([false, false])
+    await ctrl.next()
+    const d2 = ctrl.drill!
+    d2.go(d2.start)
+    d2.viewSolution()
+    await vi.waitFor(() => expect(ctrl.answered).toBe(true))
     expect([ctrl.canBury, ctrl.canRetry]).toEqual([false, true])
     ctrl.retry()
-    expect(ctrl.drill).not.toBe(d)
-    expect([ctrl.drill!.opts.note, ctrl.drill!.opts.arrows, ctrl.drill!.opts.record]).toEqual([SAMPLES[0].why, SAMPLES[0].arrows, false])
-    expect(ctrl.session).toEqual(['clean'])
+    expect(ctrl.drill).not.toBe(d2)
+    expect([ctrl.drill!.opts.note, ctrl.drill!.opts.arrows, ctrl.drill!.opts.record]).toEqual([SAMPLES[1].why, SAMPLES[1].arrows, false])
+    expect(ctrl.session).toEqual(['clean', 'shown'])
   })
 
   it('shows the sign-in alone once there are games but no account', async () => {

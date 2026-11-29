@@ -32,6 +32,20 @@ export const syncCodeField = (ctrl: Ctrl) =>
     ctrl.syncCodeError ? errorLine(ctrl.syncCodeError) : null,
   ])
 
+const modeToggle = (ctrl: Ctrl, mode: 'chesscom' | 'sync', text: string) => {
+  const open = ctrl.welcomeMode === mode
+  return el(
+    'button',
+    btnClass(open ? 'plain' : 'quiet', 'sm'),
+    {
+      attrs: { type: 'button', 'aria-expanded': String(open) },
+      class: { 'border-accent': open, 'text-fg': open },
+      on: { click: () => ctrl.setWelcomeMode(mode) },
+    },
+    text,
+  )
+}
+
 // The ways in: Lichess sign-in, a Chess.com username alone, or the sync
 // code of a device that is already set up
 const signIn = (ctrl: Ctrl): (VNode | null)[] => [
@@ -39,18 +53,8 @@ const signIn = (ctrl: Ctrl): (VNode | null)[] => [
   ctrl.status ? errorLine(ctrl.status) : null,
   el('p', 'text-sm text-dim', 'Your games and puzzles stay in this browser.'),
   el('div', 'flex flex-wrap gap-2', [
-    el(
-      'button',
-      btnClass('quiet', 'sm'),
-      { attrs: { type: 'button', 'aria-expanded': String(ctrl.welcomeMode === 'chesscom') }, on: { click: () => ctrl.setWelcomeMode('chesscom') } },
-      'Chess.com only',
-    ),
-    el(
-      'button',
-      btnClass('quiet', 'sm'),
-      { attrs: { type: 'button', 'aria-expanded': String(ctrl.welcomeMode === 'sync') }, on: { click: () => ctrl.setWelcomeMode('sync') } },
-      'I have a sync code',
-    ),
+    modeToggle(ctrl, 'chesscom', 'Chess.com only'),
+    modeToggle(ctrl, 'sync', 'I have a sync code'),
   ]),
   ctrl.welcomeMode === 'chesscom' ? el('div', 'panel-reveal', [chesscomField(ctrl, 'Import')]) : null,
   ctrl.welcomeMode === 'sync' ? el('div', 'panel-reveal', [syncCodeField(ctrl)]) : null,

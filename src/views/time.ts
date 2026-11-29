@@ -2,7 +2,7 @@ import { h, type VNode } from 'snabbdom'
 import type { Ctrl } from '../ctrl'
 import type { Game } from '../db'
 import { el } from '../el'
-import { AFTER_MOVE, gameTime, MIN_GAMES, slowest, TROUBLE, type GameTime, type Pace, type TimeProfile } from '../time'
+import { AFTER_MOVE, gameTime, slowest, TROUBLE, type GameTime, type Pace, type TimeProfile } from '../time'
 import { card, fact, label, pct } from './ui'
 
 const secs = (s: number) => `${s < 10 ? s.toFixed(1) : Math.round(s)} s`
@@ -56,7 +56,7 @@ const PACE: [Pace, string][] = [
 // On Games, under the list: where the clock goes across the player's recent games
 export function timeProfileCard(ctrl: Ctrl): VNode | null {
   const p = ctrl.timeProfiles[0]
-  if (!p) return card([label('Time'), el('p', 'mt-1 text-sm text-dim', `Needs ${MIN_GAMES} analyzed blitz or rapid games with clocks.`)])
+  if (!p) return null
   return card(
     [
       label('Time'),

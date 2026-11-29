@@ -15,7 +15,7 @@ import { playTimeLine } from './time'
 const RESULT = { win: 'Won', loss: 'Lost', draw: 'Draw' } as const
 
 // Whole games against Maia-3: the Play page, then the game's board screen.
-// Its strength was measured, not guaranteed, so the level reads "about" and
+// Its strength was measured, not guaranteed, so the level reads "~" and
 // never promises a rating.
 export function setupView(ctrl: Ctrl): VNode {
   const level = ctrl.maiaLevel
@@ -24,15 +24,15 @@ export function setupView(ctrl: Ctrl): VNode {
   const step = (by: number) =>
     el(
       'button',
-      `${btnClass('plain', 'fill')} tabular-nums`,
+      `${btnClass('plain', 'sm')} shrink-0 tabular-nums`,
       { attrs: { type: 'button', disabled: level === (by < 0 ? MIN_LEVEL : MAX_LEVEL) }, on: { click: () => ctrl.stepMaiaLevel(by) } },
-      `${by < 0 ? '−' : '+'}${Math.abs(by)}`,
+      `${by < 0 ? '-' : '+'}${Math.abs(by)}`,
     )
   return el('div', 'mx-auto max-w-xl space-y-4', [
     el('h1', 'font-display text-2xl tracking-tight', 'Play'),
     card([
       el('div', [
-        el('p', 'text-center font-display text-3xl tracking-tight tabular-nums', `about ${level}`),
+        el('p', 'text-center font-display text-3xl tracking-tight tabular-nums', `~${level}`),
         el('p', 'mt-1 text-center text-sm text-dim', `${time === 'unlimited' ? 'Unlimited' : time} · ${COLOUR[color]} · ${PACE[pace]}`),
         el('div', 'mt-4 grid gap-2', [
           saved ? button('Continue game', () => ctrl.go('maia')) : null,
@@ -43,17 +43,30 @@ export function setupView(ctrl: Ctrl): VNode {
       el('div', 'mt-5 border-t border-line pt-4', [
         label('Level'),
         levelLine(ctrl, ctrl.maiaSpeed),
-        el('div', 'mt-3 grid grid-cols-6 gap-2', [-100, -10, -1, 1, 10, 100].map(step)),
+        el('div', 'mt-3 flex items-center gap-3', [
+          step(-50),
+          el('input', 'h-2 min-w-0 flex-1 cursor-pointer accent-accent', {
+            attrs: { type: 'range', min: MIN_LEVEL, max: MAX_LEVEL, step: 25, 'aria-label': 'Maia level' },
+            props: { value: String(level) },
+            on: {
+              input: e => {
+                const delta = Number((e.target as HTMLInputElement).value) - ctrl.maiaLevel
+                if (delta) ctrl.stepMaiaLevel(delta)
+              },
+            },
+          }),
+          step(50),
+        ]),
         ctrl.playLevel === undefined
           ? null
-          : el('p', 'mt-2 text-center text-xs text-dim', [
-              // A link in the line of text, so not a button()
-              el('button', 'underline', { attrs: { type: 'button' }, on: { click: () => ctrl.stepMaiaLevel(0) } }, 'Auto'),
+          : el('div', 'mt-2 flex justify-center', [
+              el('button', btnClass('quiet', 'sm'), { attrs: { type: 'button' }, on: { click: () => ctrl.stepMaiaLevel(0) } }, 'Reset to auto'),
             ]),
         // Seven times fit a phone's card only with the symbol for unlimited
         segments('Time', TIMES.map(t => (t === 'unlimited' ? [t, '∞', 'Unlimited'] : [t, t])), time, t => ctrl.setPlayChoice({ time: t })),
         segments('Color', [['white', 'White'], ['black', 'Black'], ['random', 'Random']], color, c => ctrl.setPlayChoice({ color: c })),
         segments('Pace', [['human', 'Human'], ['instant', 'Instant']], pace, p => ctrl.setPlayChoice({ pace: p })),
+        el('p', 'mt-1.5 text-xs text-dim', 'Simulated think time vs instant replies'),
       ]),
     ]),
     ctrl.playStarts.length
@@ -97,7 +110,7 @@ function levelLine(ctrl: Ctrl, speed: MaiaSpeed): VNode | null {
 
 function savedText({ opts, moves }: SavedGame): string {
   const c = opts.clock
-  return `${c ? `${c.base / 60}+${c.inc}` : 'Unlimited'} · Maia about ${opts.level} · move ${Math.floor(moves.length / 2) + 1}`
+  return `${c ? `${c.base / 60}+${c.inc}` : 'Unlimited'} · Maia ~${opts.level} · move ${Math.floor(moves.length / 2) + 1}`
 }
 
 // [value, text, a spoken name when the text is a symbol]
@@ -115,10 +128,10 @@ export function playView(ctrl: Ctrl): VNode {
   return boardScreen({
     title: 'Play Maia',
     back: () => ctrl.back('play'),
-    above: player(run, m, opposite(color), `Maia, about ${level}`),
+    above: player(run, m, opposite(color), `Maia ~${level}`),
     board: board(run.key, e => run.mount(e)),
     below: player(run, m, color, 'You'),
-    controls: run.live ? el('div', 'invisible', { attrs: { 'aria-hidden': 'true' } }, [jumpBar]) : jumpBar,
+    controls: run.moves.length > 0 ? jumpBar : el('div', 'invisible', { attrs: { 'aria-hidden': 'true' } }, [jumpBar]),
     side: [
       // Once it is over the summary comes first, in view under the board on a phone
       ...(run.state === 'over'
@@ -126,13 +139,12 @@ export function playView(ctrl: Ctrl): VNode {
         : [
             run.promoting ? promotion(run) : null,
             el('div', 'rail divide-y divide-line', [
-              el('div', 'space-y-2 px-3.5 py-3', [
-                start ? el('p', 'text-sm text-dim', `Move ${Math.floor(start.moves.length / 2) + 1}${start.opening ? ` · ${start.opening.split(':')[0]}` : ''}`) : null,
-                el('div', 'flex gap-6 text-sm', [
-                  fact('You play', color),
-                  run.last ? fact('Maia played', run.last) : null,
-                ]),
-              ]),
+              start || run.last
+                ? el('div', 'space-y-2 px-3.5 py-3', [
+                    start ? el('p', 'text-sm text-dim', `Move ${Math.floor(start.moves.length / 2) + 1}${start.opening ? ` · ${start.opening.split(':')[0]}` : ''}`) : null,
+                    run.last ? el('div', 'flex gap-6 text-sm', [fact('Maia played', run.last)]) : null,
+                  ])
+                : null,
               moves,
               el('div', 'px-3.5 py-3', [live(ctrl)]),
             ]),
@@ -197,6 +209,12 @@ function live(ctrl: Ctrl): VNode {
   ])
 }
 
+function ratingChange(before: number, after: number): string {
+  const diff = after - before
+  if (!diff) return String(after)
+  return `${after} (${diff > 0 ? `+${diff}` : diff})`
+}
+
 function over(ctrl: Ctrl): VNode {
   const run = ctrl.play!
   const game = run.saved
@@ -210,7 +228,7 @@ function over(ctrl: Ctrl): VNode {
     run.tooShort
       ? el('p', 'text-sm text-dim', 'Too short to save.')
       : game
-        ? el('p', 'text-sm', ['Estimate against Maia: ', el('span', 'font-medium tabular-nums', `${run.opts.rating} -> ${ctrl.maiaRatingAt(game.speed)}`)])
+        ? el('p', 'text-sm', ['Estimate against Maia: ', el('span', 'font-medium tabular-nums', ratingChange(run.opts.rating, ctrl.maiaRatingAt(game.speed)))])
         : null,
     game ? playTimeLine(game) : null,
     !game ? null : ids ? analysis(game, run.opts.color, ids, ctrl) : el('p', 'text-sm text-dim', ctrl.syncing ? 'Analyzing the game...' : 'Not analyzed yet.'),

@@ -906,7 +906,7 @@ export class Ctrl {
   }
 
   get canRetry() {
-    return this.live && this.drill?.state === 'view'
+    return this.live && this.drill?.state === 'view' && this.drill.outcome !== 'clean'
   }
 
   // A sample is not in the deck

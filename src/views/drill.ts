@@ -13,11 +13,31 @@ import { ownGamesCard } from './welcome'
 export function drillView(ctrl: Ctrl): VNode {
   if (ctrl.sample) return sampleView(ctrl)
   const maia = ctrl.drillFromMaia
+  const action = el(
+    'button',
+    `${btnClass('quiet', 'icon')} max-sm:hidden`,
+    {
+      attrs: { type: 'button', title: 'Keyboard shortcuts (?)', 'aria-label': 'Keyboard shortcuts', 'aria-expanded': String(ctrl.keysOpen) },
+      class: { 'bg-raised': ctrl.keysOpen, 'text-fg': ctrl.keysOpen },
+      on: { click: () => ctrl.toggleKeys() },
+    },
+    '?',
+  )
   const top = {
     title: maia ? 'From your Maia game' : "Today's puzzles",
     back: () => (typeof maia === 'string' ? ctrl.go('game', maia) : maia ? ctrl.back('maia') : ctrl.go('train', 'day')),
+    action,
   }
   return run(ctrl, top, [])
+}
+
+function keysHelp(ctrl: Ctrl): VNode | null {
+  if (!ctrl.keysOpen) return null
+  return el(
+    'dl',
+    'panel-reveal grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-lg border border-line bg-surface p-3.5 text-sm max-sm:hidden',
+    KEY_HELP.flatMap(([key, does]) => [el('dt', 'font-mono text-xs text-dim', key), el('dd', '', does)]),
+  )
 }
 
 // The first visit's three puzzles: the same screen with nowhere to go back
@@ -35,7 +55,7 @@ function run(ctrl: Ctrl, top: { title: string; back?: () => void; action?: VNode
   // The summary keeps the last puzzle's board, under its own key since that
   // puzzle's board was destroyed when it ended
   if (ctrl.sessionDone && last && ctrl.review.viewing === undefined)
-    return boardScreen({ ...top, hero: true, board: board(`done:${last.key}`, e => last.mount(e, false)), side: [sessionSummary(ctrl), ...after] })
+    return boardScreen({ ...top, hero: true, board: board(`done:${last.key}`, e => last.mount(e, false)), side: [keysHelp(ctrl), sessionSummary(ctrl), ...after] })
   const d = ctrl.displayDrill
   if (!d) return loading()
   const bar = d.state === 'view' && d.ceval.enabled ? evalBar(d.ceval.lines[0]?.eval, d.orientation === 'black') : null
@@ -44,7 +64,7 @@ function run(ctrl: Ctrl, top: { title: string; back?: () => void; action?: VNode
     () => d.state === 'view',
     delta => d.go(d.cursor + delta),
   )
-  return boardScreen({ ...top, hero: true, evalBar: bar, board: b, controls: puzzleJumps(d), side: [sessionRow(ctrl), side(ctrl, d), ...after] })
+  return boardScreen({ ...top, hero: true, evalBar: bar, board: b, controls: puzzleJumps(d), side: [keysHelp(ctrl), sessionRow(ctrl), side(ctrl, d), ...after] })
 }
 
 const markOf = (o?: Outcome): Mark => (o === 'clean' ? 'good' : o === 'hinted' ? 'warn' : o ? 'bad' : undefined)
@@ -76,6 +96,7 @@ function puzzleName(d: Drill): string {
 function sessionRow(ctrl: Ctrl): VNode {
   const done = ctrl.session
   const { at, total } = runProgress(done.length, ctrl.queueLeft, ctrl.answered || ctrl.sessionDone, ctrl.review.viewing)
+  const showNav = ctrl.review.canBack || ctrl.review.canForward
   const step = (name: string, aria: string, onClick: () => void, enabled: boolean) =>
     el(
       'button',
@@ -84,7 +105,7 @@ function sessionRow(ctrl: Ctrl): VNode {
       [icon(name, 16)],
     )
   return el('div', 'flex items-center gap-1', [
-    step('prev', 'Previous puzzle', () => ctrl.sessionBack(), ctrl.review.canBack),
+    showNav ? step('prev', 'Previous puzzle', () => ctrl.sessionBack(), ctrl.review.canBack) : null,
     el('div', 'min-w-0 flex-1 space-y-1.5', [
       el('p', 'text-sm tabular-nums', `Puzzle ${at} of ${total}`),
       runBar(
@@ -93,7 +114,7 @@ function sessionRow(ctrl: Ctrl): VNode {
         `${done.length} of ${total} done`,
       ),
     ]),
-    step('next', 'Next puzzle', () => ctrl.sessionForward(), ctrl.review.canForward),
+    showNav ? step('next', 'Next puzzle', () => ctrl.sessionForward(), ctrl.review.canForward) : null,
   ])
 }
 
@@ -266,48 +287,45 @@ export function puzzleSide(d: Drill, after: (VNode | null)[]): VNode {
   const answer = p.alternatives ? `${d.holdingSans.join(' or ')} held.` : d.outcome === 'clean' ? '' : `The move was ${d.sanAt(p.solution[0])}.`
   const affirmed = !!d.solvedMove && (p.solution[0] === d.solvedMove || !!p.alternatives?.includes(d.solvedMove))
   const game = p.played && !affirmed ? (drillGameLine({ san: d.sanAt(p.played) }, p.swingCp) ?? '') : ''
-  const why = el('button', btnClass('plain', 'sm'), { attrs: { type: 'button', title: 'Why? (W)', 'aria-expanded': String(d.showWhy) }, on: { click: () => d.toggleWhy() } }, 'Why?')
+  const why = el(
+    'button',
+    d.showWhy
+      ? 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-accent/40 bg-accent/15 px-3.5 text-sm font-medium text-accent transition-colors sm:min-h-8 sm:px-3'
+      : btnClass('plain', 'sm'),
+    { attrs: { type: 'button', title: 'Why? (W)', 'aria-expanded': String(d.showWhy), 'aria-pressed': String(d.showWhy) }, on: { click: () => d.toggleWhy() } },
+    'Why?',
+  )
   const header = statusHeader(tone, title, `${answer}${game}`.trim() || null, why)
   const whyNode = whyPart(d)
   if (whyNode) header.children = [...(header.children ?? []), whyNode]
   const rail = el('div', 'rail divide-y divide-line', [
     header,
-    cevalBox(d.ceval, ucis => d.playLine(ucis.slice(0, 1))),
+    cevalBox(d.ceval, ucis => d.playLine(ucis.slice(0, 1)), d.nodes[d.cursor]?.fen),
     treeView(d.root, d.path, { onJump: path => d.goPath(path), startPath: d.startPath, misses: d.misses }),
   ])
   return el('div', 'space-y-3', [
     rail,
-    ...after,
     drillContext(d),
+    ...after,
   ])
 }
 
 // Spar plays on from the puzzle's position against Maia, once the puzzle
 // is over and for a puzzle from a stored game. Retry is the puzzle again for
-// practice; Bury takes it out of the deck for good, in one click.
-function tools(ctrl: Ctrl, d: Drill): VNode {
-  const tool = (name: string, title: string, onClick: () => void) => el('button', btnClass('quiet', 'sm'), { attrs: { type: 'button', title }, on: { click: onClick } }, name)
+// practice when missed, shown, or hinted.
+function tools(ctrl: Ctrl, d: Drill): VNode | null {
+  const tool = (name: string, title: string, onClick: () => void) =>
+    el('button', btnClass('plain', 'sm'), { attrs: { type: 'button', title }, on: { click: onClick } }, name)
   const items = [
     d.state === 'view' && d.game ? tool('Play vs Maia', 'Play on from this position against Maia', () => ctrl.sparFrom(d)) : null,
     ctrl.canRetry ? tool('Retry', 'Try this puzzle again (R)', () => ctrl.retry()) : null,
-    ctrl.canBury ? tool('Bury', 'Take this puzzle out of the deck (B)', () => void ctrl.bury()) : null,
-    // A phone has no keys to list
-    el('button', `${btnClass('quiet', 'sm')} max-sm:hidden`, { attrs: { type: 'button', title: 'Keyboard shortcuts (?)', 'aria-expanded': String(ctrl.keysOpen) }, on: { click: () => ctrl.toggleKeys() } }, 'Keys'),
   ].filter(t => t !== null)
-  return el('div', 'space-y-2', [
-    el('div', 'flex flex-wrap gap-2', items),
-    ctrl.keysOpen
-      ? el(
-          'dl',
-          'panel-reveal grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-lg border border-line bg-surface p-3.5 text-sm max-sm:hidden',
-          KEY_HELP.flatMap(([key, does]) => [el('dt', 'font-mono text-xs text-dim', key), el('dd', '', does)]),
-        )
-      : null,
-  ])
+  if (!items.length) return null
+  return el('div', 'flex flex-wrap gap-2', items)
 }
 
 function side(ctrl: Ctrl, d: Drill): VNode {
-  if (d.state === 'playing') return el('div', 'space-y-3', [puzzleSide(d, []), tools(ctrl, d)])
+  if (d.state === 'playing') return puzzleSide(d, [])
   const reviewing = ctrl.review.viewing !== undefined
   return puzzleSide(d, [
     el('div', 'primary-action grid bg-bg py-2', [

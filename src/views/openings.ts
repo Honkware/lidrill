@@ -60,7 +60,7 @@ function nextStep(ctrl: Ctrl): VNode {
         : ['Add opening', () => ctrl.toggleOpeningPicking()]
   return el('div', 'space-y-2', [
     el('div', 'grid', [button(text, go)]),
-    el('p', 'text-xs tabular-nums text-dim', { attrs: { title: LIMIT_TIP } }, `Due ${due} · New today ${fresh}`),
+    el('p', 'text-xs tabular-nums text-dim', { attrs: { title: LIMIT_TIP } }, `Due ${due} · ${fresh} new left today`),
   ])
 }
 
@@ -80,11 +80,17 @@ function openingRow(ctrl: Ctrl, r: OpeningStat): VNode {
       bar(share, building, tip),
       r.error ? errorLine(r.error, 'text-xs') : null,
     ]),
-    el('div', 'mt-3 flex flex-wrap gap-2 sm:mt-0 sm:flex-nowrap', [
+    el('div', 'mt-3 flex flex-wrap items-center gap-2 sm:mt-0 sm:flex-nowrap', [
       // Still counting: Learn walks the tree itself and shows its progress
-      button(r.left === undefined ? 'Learn' : `Learn ${n}`, () => ctrl.go('learn', arg), 'plain', r.left === 0),
-      button(`Review ${r.due}`, () => ctrl.go('opening', arg), 'plain', !r.due),
+      r.left === undefined || n > 0 ? button(r.left === undefined ? 'Learn' : `Learn ${n}`, () => ctrl.go('learn', arg), 'plain') : null,
+      r.due > 0 ? button(`Review ${r.due}`, () => ctrl.go('opening', arg), 'plain') : null,
       button('Spar', () => ctrl.go('spar', arg), 'quiet'),
+      el(
+        'button',
+        btnClass('quiet', 'icon'),
+        { attrs: { type: 'button', 'aria-label': `Remove ${r.opening.name}`, title: `Remove ${r.opening.name}` }, on: { click: () => void ctrl.toggleOpening(r.opening) } },
+        [icon('close', 18)],
+      ),
     ]),
   ])
 }
@@ -243,14 +249,17 @@ interface Miss {
   san: string
 }
 
+const topBar = (title: string, onBack: () => void) =>
+  el('div', 'flex items-center gap-2 px-2 py-2 sm:px-0', [
+    el('button', btnClass('quiet', 'icon'), { attrs: { 'aria-label': 'Back', type: 'button' }, on: { click: onBack } }, [icon('back')]),
+    el('h1', 'min-w-0 flex-1 truncate font-display text-lg font-bold tracking-tight', title),
+  ])
+
 // The end of a set: the count, the squares, the numbers, the positions
 // missed (each opens again, ungraded), and where to go next
 function summary(ctrl: Ctrl, o: { title: string; big: string; tip?: string; marks: Mark[]; stats: [string, number | string][]; missed: Miss[]; extra?: (VNode | null)[] }): VNode {
   return el('div', 'mx-auto max-w-xl space-y-5 pb-8 wide:pt-4', [
-    el('div', 'flex items-center gap-2 px-2 py-2 sm:px-0', [
-      el('button', btnClass('quiet', 'icon'), { attrs: { 'aria-label': 'Back', type: 'button' }, on: { click: () => ctrl.back('openings') } }, [icon('back')]),
-      el('h1', 'min-w-0 flex-1 truncate font-display text-lg font-bold tracking-tight', o.title),
-    ]),
+    topBar(o.title, () => ctrl.back('openings')),
     el('div', 'space-y-5 px-4 sm:px-0', [
       el('p', 'text-center font-display text-3xl tracking-tight tabular-nums', { attrs: { title: o.tip ?? '' } }, o.big),
       o.marks.length ? el('div', 'flex justify-center', [dots(o.marks, -1, o.big)]) : null,
@@ -297,14 +306,18 @@ export function openingView(ctrl: Ctrl): VNode {
     back: () => ctrl.back('openings'),
     board: board(`opening-set:${ctrl.openingRound}`, e => s.mount(e)),
     side: [
-      names(c.opening, s.color === 'white' ? 'White' : 'Black', p.name),
-      moves(p.asking ? lineAsk(p.played) : lineSan(p.played)),
-      askBox(p),
-      ladder(p),
-      ...(p.state === 'offer' ? offer(s) : []),
-      s.state === 'line-done' ? next(s.index === s.lines.length - 1 ? 'Finish' : 'Next line', () => s.nextLine()) : null,
-      noteList(p.noteRows),
-      s.cards.length > 1 ? marksRow(s.marks, at, `Card ${at + 1} of ${s.cards.length}`, p.streak) : null,
+      el('div', 'rail divide-y divide-line', [
+        el('div', 'space-y-3 px-3.5 py-3', [
+          names(c.opening, s.color === 'white' ? 'White' : 'Black', p.name),
+          moves(p.asking ? lineAsk(p.played) : lineSan(p.played)),
+          askBox(p),
+          ladder(p),
+          ...(p.state === 'offer' ? offer(s) : []),
+          s.state === 'line-done' ? next(s.index === s.lines.length - 1 ? 'Finish' : 'Next line', () => s.nextLine()) : null,
+        ]),
+        p.noteRows.length ? el('div', 'px-3.5 py-3', [noteList(p.noteRows)]) : null,
+        s.cards.length > 1 ? el('div', 'px-3.5 py-2.5', [marksRow(s.marks, at, `Card ${at + 1} of ${s.cards.length}`, p.streak)]) : null,
+      ]),
     ],
   })
 }
@@ -328,7 +341,7 @@ function reviewDone(ctrl: Ctrl, s: OpeningSession): VNode {
     marks: s.marks,
     stats: [
       ['First try', n(Rating.Good)],
-      ['Hard', n(Rating.Hard)],
+      ['Retried', n(Rating.Hard)],
       ['Missed', n(Rating.Again)],
     ],
     missed: s.misses,
@@ -339,7 +352,13 @@ function reviewDone(ctrl: Ctrl, s: OpeningSession): VNode {
 // played with arrows and then practised without
 export function learnView(ctrl: Ctrl): VNode {
   const r = ctrl.learn
-  if (!r) return ctrl.learnError ? el('div', 'p-4', [errorLine(ctrl.learnError)]) : walking(ctrl)
+  if (!r)
+    return ctrl.learnError
+      ? el('div', 'mx-auto max-w-xl space-y-4 pb-8 wide:pt-4', [
+          topBar('Learn', () => ctrl.back('openings')),
+          el('div', 'px-4 sm:px-0', [errorLine(ctrl.learnError)]),
+        ])
+      : walking(ctrl)
   if (r.state === 'done') return learnDone(ctrl, r)
   const p = r.play
   const practice = r.pass === 'practice'
@@ -350,14 +369,18 @@ export function learnView(ctrl: Ctrl): VNode {
     back: () => ctrl.back('openings'),
     board: board(`learn:${openingArg(r.opening)}:${ctrl.learnRound}`, e => r.mount(e)),
     side: [
-      names(r.opening.name, side(r.opening), p.name),
-      moves(p.state === 'your-move' ? lineAsk(p.played) : lineSan(p.played)),
-      practice ? askBox(p) : showBox(r),
-      practice ? ladder(p) : null,
-      r.state === 'shown' ? next('Practice the line', () => r.practise()) : null,
-      r.state === 'line-done' ? next(r.index === r.lines.length - 1 ? 'Finish' : 'Next line', () => r.nextLine()) : null,
-      noteList(p.noteRows),
-      marksRow(r.marks, r.taught, `${r.taught} of ${r.fresh.length} learned`, practice ? p.streak : undefined),
+      el('div', 'rail divide-y divide-line', [
+        el('div', 'space-y-3 px-3.5 py-3', [
+          names(r.opening.name, side(r.opening), p.name),
+          moves(p.state === 'your-move' ? lineAsk(p.played) : lineSan(p.played)),
+          practice ? askBox(p) : showBox(r),
+          practice ? ladder(p) : null,
+          r.state === 'shown' ? next('Practice the line', () => r.practise()) : null,
+          r.state === 'line-done' ? next(r.index === r.lines.length - 1 ? 'Finish' : 'Next line', () => r.nextLine()) : null,
+        ]),
+        p.noteRows.length ? el('div', 'px-3.5 py-3', [noteList(p.noteRows)]) : null,
+        el('div', 'px-3.5 py-2.5', [marksRow(r.marks, r.taught, `${r.taught} of ${r.fresh.length} learned`, practice ? p.streak : undefined)]),
+      ]),
     ],
   })
 }
@@ -374,10 +397,14 @@ function showBox(r: LearnRun): VNode | null {
 function walking(ctrl: Ctrl): VNode {
   const row = ctrl.openingStats.find(r => r.walked !== undefined)
   const w = ctrl.learnWalked ?? row?.walked
-  if (w === undefined) return loading()
-  return el('div', 'mx-auto max-w-xl space-y-2 p-4', { attrs: { role: 'status' } }, [
-    el('p', 'flex gap-2 text-sm text-dim', [el('span', 'flex-1', ctrl.learnWalked === undefined && row ? `Checking moves · ${row.opening.name}` : 'Checking moves'), el('span', 'tabular-nums', pct(w))]),
-    bar(w, true, BUILD_TIP),
+  return el('div', 'mx-auto max-w-xl space-y-4 pb-8 wide:pt-4', [
+    topBar('Learn', () => ctrl.back('openings')),
+    w === undefined
+      ? loading()
+      : el('div', 'space-y-2 px-4 sm:px-0', { attrs: { role: 'status' } }, [
+          el('p', 'flex gap-2 text-sm text-dim', [el('span', 'flex-1', ctrl.learnWalked === undefined && row ? `Checking moves · ${row.opening.name}` : 'Checking moves'), el('span', 'tabular-nums', pct(w))]),
+          bar(w, true, BUILD_TIP),
+        ]),
   ])
 }
 
@@ -409,11 +436,15 @@ export function sparView(ctrl: Ctrl): VNode {
     back: () => ctrl.back('openings'),
     board: board(`spar:${openingArg(r.opening)}:${ctrl.sparRound}`, e => r.mount(e)),
     side: [
-      names(r.opening.name, side(r.opening)),
-      moves(r.state === 'your-move' ? lineAsk(r.line) : lineSan(r.line)),
-      last ? (last.known ? result('good', 'Repertoire', last.san) : last.answer ? result('bad', 'Missed', last.answer) : result('warn', 'New position', last.san)) : null,
-      prompt(r.state === 'thinking' ? 'Maia to move' : 'Your move'),
-      dots(sparMarks(r), r.steps.length, 'Your moves'),
+      el('div', 'rail divide-y divide-line', [
+        el('div', 'space-y-3 px-3.5 py-3', [
+          names(r.opening.name, side(r.opening)),
+          moves(r.state === 'your-move' ? lineAsk(r.line) : lineSan(r.line)),
+          last ? (last.known ? result('good', 'Repertoire', last.san) : last.answer ? result('bad', 'Missed', last.answer) : result('warn', 'New position', last.san)) : null,
+          prompt(r.state === 'thinking' ? 'Maia to move' : 'Your move'),
+        ]),
+        el('div', 'px-3.5 py-2.5', [dots(sparMarks(r), r.steps.length, 'Your moves')]),
+      ]),
     ],
   })
 }

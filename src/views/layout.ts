@@ -23,6 +23,14 @@ const TABS: { tab: Tab; label: string; icon: string }[] = [
   { tab: 'more', label: 'More', icon: 'more' },
 ]
 
+const DESKTOP_NAV: { href: string; label: string; active: (s: Screen) => boolean }[] = [
+  { href: '#/train', label: 'Train', active: s => tabOf(s) === 'train' },
+  { href: '#/openings', label: 'Openings', active: s => tabOf(s) === 'openings' },
+  { href: '#/play', label: 'Play', active: s => s === 'play' || s === 'maia' },
+  { href: '#/practice', label: 'Practice', active: s => s === 'practice' },
+  { href: '#/games', label: 'Games', active: s => s === 'games' || s === 'game' || s === 'replay' },
+]
+
 // Board screens take the whole phone screen: no header, and no tab bar
 // but on the day's puzzles
 const BOARD_SCREENS: Screen[] = ['drill', 'replay', 'game', 'practice', 'maia', 'opening', 'learn', 'spar']
@@ -37,8 +45,8 @@ export function view(ctrl: Ctrl): VNode {
   const tabs = signedIn(ctrl) && (!full || home)
   return el('div', 'min-h-dvh', { class: { 'pb-tabbar': tabs } }, [
     header(ctrl, full),
-    // Train's board sets its own width (.board-screen.hero)
-    el('main', 'mx-auto w-full', { class: { 'max-w-5xl': !home, 'px-4': !full, 'pt-4': !full, 'sm:px-6': true, 'pb-8': !full } }, [ctrl.loaded ? screen(ctrl) : null]),
+    // Board screens set their own width (.board-screen)
+    el('main', 'mx-auto w-full', { class: { 'max-w-5xl': !full, 'px-4': !full, 'pt-4': !full, 'sm:px-6': true, 'pb-8': !full } }, [ctrl.loaded ? screen(ctrl) : null]),
     tabs ? tabBar(ctrl) : null,
     ctrl.moreOpen ? moreSheet(ctrl) : null,
     ctrl.notice ? notice(ctrl, tabs) : null,
@@ -96,26 +104,30 @@ const tabClass = (ctrl: Ctrl, t: Tab) => {
 
 const moreAttrs = (ctrl: Ctrl) => ({ type: 'button', 'aria-haspopup': 'true', 'aria-expanded': String(ctrl.moreOpen) })
 
-// Desktop: logo, the three tabs with More as a dropdown, and the account.
+// Desktop: logo, direct top-level links, and the account plus settings.
 // Phone: logo and sync state, and none at all on board screens, upright or
 // sideways.
 function header(ctrl: Ctrl, full: boolean): VNode | null {
   const nav = signedIn(ctrl)
   return el('header', 'pt-safe border-b border-line', { class: { 'max-sm:hidden': full, 'short:hidden': full } }, [
-    el('div', 'mx-auto flex h-12 max-w-5xl items-center gap-6 px-4 sm:h-14 sm:px-6', [
+    el('div', 'flex h-12 w-full items-center gap-6 px-4 sm:h-14 sm:px-6', [
       el('a', 'flex h-11 items-center font-display text-xl font-bold tracking-tight', { attrs: { href: nav ? '#/train' : '#' } }, 'lidrill'),
       nav
         ? el(
             'nav',
-            'hidden items-center gap-5 sm:flex',
-            TABS.map(t =>
-              t.tab === 'more'
-                ? el('div', 'relative', [
-                    el('button', 'flex h-11 items-center text-sm font-medium transition-colors', { attrs: moreAttrs(ctrl), class: tabClass(ctrl, t.tab), on: { click: () => void ctrl.toggleMore() } }, t.label),
-                    ctrl.moreOpen ? el('div', 'panel-reveal absolute left-0 top-full z-40 mt-3 w-72 overflow-hidden rounded-xl border border-line-strong bg-surface/95 shadow-xl backdrop-blur-md', [moreMenu(ctrl)]) : null,
-                  ])
-                : el('a', 'flex h-11 items-center text-sm font-medium transition-colors', { attrs: { href: `#/${t.tab}` }, class: tabClass(ctrl, t.tab) }, t.label),
-            ),
+            'hidden items-center gap-5 md:flex',
+            DESKTOP_NAV.map(item => {
+              const active = item.active(ctrl.screen)
+              return el(
+                'a',
+                'flex h-11 items-center text-sm font-medium transition-colors',
+                {
+                  attrs: { href: item.href, 'aria-current': active ? 'page' : false },
+                  class: { 'text-accent': active, 'text-dim': !active, 'hover:text-fg': !active },
+                },
+                item.label,
+              )
+            }),
           )
         : null,
       el('div', 'ml-auto flex items-center gap-3 text-sm text-dim', [
@@ -126,6 +138,17 @@ function header(ctrl: Ctrl, full: boolean): VNode | null {
             ])
           : null,
         ctrl.auth ? el('span', 'hidden sm:inline', ctrl.auth.username) : null,
+        nav
+          ? el(
+              'a',
+              'hidden size-9 items-center justify-center rounded-lg transition-colors hover:bg-hover active:bg-press md:inline-flex',
+              {
+                attrs: { href: '#/settings', 'aria-label': 'Settings', title: 'Settings', 'aria-current': ctrl.screen === 'settings' ? 'page' : false },
+                class: { 'text-accent': ctrl.screen === 'settings', 'text-dim': ctrl.screen !== 'settings', 'hover:text-fg': ctrl.screen !== 'settings' },
+              },
+              [icon('settings', 19)],
+            )
+          : null,
       ]),
     ]),
   ])
@@ -135,7 +158,7 @@ function tabBar(ctrl: Ctrl): VNode {
   const TAB = 'flex h-14 flex-col items-center justify-center gap-1 text-xs font-medium transition-colors'
   return el(
     'nav',
-    'pb-safe fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface/95 backdrop-blur-md sm:hidden',
+    'pb-safe fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface/95 backdrop-blur-md md:hidden',
     [
       el(
         'div',
@@ -154,9 +177,9 @@ function tabBar(ctrl: Ctrl): VNode {
 // is a sheet that rises from the tab bar, which stays in reach above the
 // dimmed page.
 function moreSheet(ctrl: Ctrl): VNode {
-  return el('div', [
-    el('div', 'fixed inset-0 z-10 max-sm:bg-black/50 max-sm:backdrop-blur-[2px]', { on: { click: () => ctrl.closeMore() } }),
-    el('div', 'panel-reveal bottom-tabbar fixed inset-x-0 z-30 max-h-[80dvh] overflow-y-auto rounded-t-2xl border-t border-line-strong bg-surface/95 shadow-xl backdrop-blur-md sm:hidden', { attrs: { role: 'dialog', 'aria-label': 'More' } }, [moreMenu(ctrl)]),
+  return el('div', 'md:hidden', [
+    el('div', 'fixed inset-0 z-10 bg-black/50 backdrop-blur-[2px]', { on: { click: () => ctrl.closeMore() } }),
+    el('div', 'panel-reveal bottom-tabbar fixed inset-x-0 z-30 max-h-[80dvh] overflow-y-auto rounded-t-2xl border-t border-line-strong bg-surface/95 shadow-xl backdrop-blur-md', { attrs: { role: 'dialog', 'aria-label': 'More' } }, [moreMenu(ctrl)]),
   ])
 }
 

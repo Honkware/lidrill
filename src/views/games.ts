@@ -39,10 +39,7 @@ function syncCard(ctrl: Ctrl): VNode {
         el('p', 'text-sm tabular-nums text-dim', [
           `${plural(games, 'game')} · ${analyzed} analyzed`,
           puzzles ? ` · ${plural(puzzles, 'puzzle')}` : '',
-          band ? ' · ' : '',
-          band
-            ? el('a', 'text-fg underline decoration-dotted underline-offset-2', { attrs: { href: '#/settings' } }, band)
-            : null,
+          band ? ` · Level ${band}` : '',
         ]),
         el('div', 'ml-auto flex items-center gap-2', [
           ctrl.signedOut ? el('a', btnClass('plain', 'sm'), { attrs: { href: '#/settings' } }, 'Connect account') : null,
@@ -82,9 +79,9 @@ function row(r: ReviewRow): VNode {
       el(
         'p',
         'flex gap-2 tabular-nums',
-        marks.length ? marks.map(j => el('span', judgColor[j], `${r[j]}${judgMark[j]}`)) : [el('span', 'text-accent', 'clean')],
+        marks.length ? marks.map(j => el('span', judgColor[j], `${r[j]}${judgMark[j]}`)) : [el('span', 'text-accent', 'No blunders')],
       ),
-      r.journal && !r.journal.hung ? (marks.length ? el('p', 'text-xs text-accent', 'clean game') : null) : r.puzzles ? el('p', 'text-xs text-dim', plural(r.puzzles, 'puzzle')) : null,
+      r.puzzles ? el('p', 'text-xs text-dim', plural(r.puzzles, 'puzzle')) : null,
     ]),
   ])
 }
@@ -100,7 +97,7 @@ function openingsCard(rows: OpeningRow[]): VNode {
             el('th', 'px-1 py-1 font-normal', 'Opening'),
             el('th', 'px-1 py-1 text-right font-normal', 'Games'),
             el('th', 'px-1 py-1 text-right font-normal', 'W / D / L'),
-            el('th', 'px-1 py-1 text-right font-normal', 'With a hang'),
+            el('th', 'px-1 py-1 text-right font-normal', 'Blunders'),
           ]),
         ]),
         el(

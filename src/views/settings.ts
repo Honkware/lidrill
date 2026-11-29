@@ -3,10 +3,8 @@ import type { Ctrl } from '../ctrl'
 import { el } from '../el'
 import { BOARDS, DEFAULT_BOARD, DEFAULT_PIECES, PIECE_SETS } from '../look'
 import { setSound, soundOn } from '../sound'
-import { btnClass, button, HANG_RULE, segmented } from './ui'
+import { btnClass, button, segmented } from './ui'
 import { chesscomField, syncCodeField } from './welcome'
-
-const LEVEL_NAME = { beginner: 'Beginner', club: 'Club', advanced: 'Advanced' } as const
 
 // Tiles rather than buttons, since each shows a preview and the border
 // marks the one in use
@@ -50,7 +48,6 @@ export function settingsView(ctrl: Ctrl): VNode {
   const pieces = p?.pieces ?? DEFAULT_PIECES
   const boardKey = p?.board ?? DEFAULT_BOARD
   const theme = p?.theme ?? 'dark'
-  const band = p?.band ?? 'club'
   return el('div', 'mx-auto max-w-xl space-y-6', [
     el('h1', 'font-display text-2xl tracking-tight', 'Settings'),
     section(
@@ -80,19 +77,14 @@ export function settingsView(ctrl: Ctrl): VNode {
           ),
         ),
         ctrl.auth ? button('Use my Lichess look', () => ctrl.useLichessLook(), 'plain') : null,
-        el('p', 'text-sm text-dim', 'Sounds'),
-        segmented('Sounds', [['on', 'On'], ['off', 'Off']], soundOn() ? 'on' : 'off', v => { setSound(v === 'on'); ctrl.redraw() }),
-        el('p', 'text-sm text-dim', 'Auto-continue after a solve'),
-        segmented('Auto-continue after a solve', [['on', 'On'], ['off', 'Off']], ctrl.autoNext ? 'on' : 'off', v => { ctrl.setAutoNext(v === 'on'); ctrl.redraw() }),
       ],
       true,
     ),
-    section('What counts', [
-      el('p', 'text-sm text-dim', [
-        'A clean game has no hang. ',
-        el('strong', 'text-fg', `${LEVEL_NAME[band]}: `),
-        `${HANG_RULE[band]}.`,
-      ]),
+    section('Preferences', [
+      el('p', 'text-sm text-dim', 'Sounds'),
+      segmented('Sounds', [['on', 'On'], ['off', 'Off']], soundOn() ? 'on' : 'off', v => { setSound(v === 'on'); ctrl.redraw() }),
+      el('p', 'text-sm text-dim', 'Auto-continue after a solve'),
+      segmented('Auto-continue after a solve', [['on', 'On'], ['off', 'Off']], ctrl.autoNext ? 'on' : 'off', v => { ctrl.setAutoNext(v === 'on'); ctrl.redraw() }),
     ]),
     ctrl.auth
       ? section('Lichess', [
@@ -118,7 +110,12 @@ export function settingsView(ctrl: Ctrl): VNode {
             on: { change: e => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) ctrl.importFile(f) } },
           }),
         ]),
-        button('Delete everything', () => ctrl.deleteEverything(), 'quiet'),
+        el(
+          'button',
+          'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 text-base font-medium text-bad transition-colors hover:bg-bad/10 active:bg-bad/15 sm:min-h-10',
+          { attrs: { type: 'button' }, on: { click: () => ctrl.deleteEverything() } },
+          'Delete everything',
+        ),
       ]),
     ]),
     el('p', 'text-xs text-dim', 'lidrill is open source under the AGPL. Stockfish 19 runs in your browser.'),

@@ -42,22 +42,44 @@ describe('evalBar', () => {
     expect(blackDom.querySelector('.eval-bar-label')?.classList.contains('black')).toBe(true)
     blackDom.remove()
   })
+
+  it('formats scores of 10 pawns or more as integers so vertical labels do not clip', () => {
+    const whiteWin = render(evalBar({ cp: 1240 }, false))
+    expect(whiteWin.querySelector('.eval-bar-label')?.textContent).toBe('+12')
+    whiteWin.remove()
+
+    const blackWin = render(evalBar({ cp: -1520 }, false))
+    expect(blackWin.querySelector('.eval-bar-label')?.textContent).toBe('−15')
+    blackWin.remove()
+  })
+
+  it('falls back to a stored eval when no live eval is provided', () => {
+    const dom = render(evalBar(undefined, false, { cp: -230 }))
+    expect(dom.querySelector('.eval-bar-label')?.textContent).toBe('−2.3')
+    expect(dom.querySelector('.eval-bar-label')?.classList.contains('black')).toBe(true)
+    dom.remove()
+
+    const live = render(evalBar({ cp: 180 }, false, { cp: -230 }))
+    expect(live.querySelector('.eval-bar-label')?.textContent).toBe('+1.8')
+    live.remove()
+  })
 })
 
 describe('cevalBox', () => {
-  it('renders header score, depth, L/X toggles, and clickable MultiPV rows', () => {
+  it('renders Engine switch, Threat button, depth, and numbered MultiPV rows', () => {
     const ceval = new Ceval(undefined, () => {})
     ceval.enabled = true
     ceval.depth = 18
     ceval.lines = [
-      { eval: { cp: 120 }, pv: ['e2e4', 'e7e5'], sans: ['e4', 'e5'], depth: 18 },
+      { eval: { cp: 120 }, pv: ['g1f3', 'g8f6', 'd2d4'], sans: ['Nf3', 'Nf6', 'd4'], depth: 18 },
       { eval: { cp: 40 }, pv: ['d2d4', 'd7d5'], sans: ['d4', 'd5'], depth: 18 },
     ]
     const toggleEnabled = vi.spyOn(ceval, 'toggleEnabled')
     const toggleThreat = vi.spyOn(ceval, 'toggleThreat')
     const played: string[][] = []
+    const whiteFen = 'r1bqkb1r/pppp1ppp/2n2n2/4p3/4P3/2N5/PPPP1PPP/R1BQKBNR w KQkq - 2 14'
 
-    const dom = render(cevalBox(ceval, ucis => played.push(ucis)))
+    const dom = render(cevalBox(ceval, ucis => played.push(ucis), whiteFen))
     expect(dom.querySelector('.ceval-head')).not.toBeNull()
     expect(dom.querySelector('.ceval-depth')?.getAttribute('data-ceval-depth')).toBe('18')
     expect(dom.textContent).toContain('+1.2')
@@ -65,26 +87,49 @@ describe('cevalBox', () => {
 
     const rows = dom.querySelectorAll<HTMLButtonElement>('.pv-row.ceval-pv')
     expect(rows).toHaveLength(2)
-    expect(rows[0].textContent).toContain('e4 e5')
+    expect(rows[0].textContent).toContain('14. Nf3 Nf6 15. d4')
     rows[1].click()
     expect(played).toEqual([['d2d4', 'd7d5']])
 
     const threatBtn = dom.querySelector<HTMLButtonElement>('button[title="Show threat (X)"]')!
-    const engineBtn = dom.querySelector<HTMLButtonElement>('button[title="Toggle engine (L)"]')!
+    const engineSwitch = dom.querySelector<HTMLButtonElement>('button[role="switch"][title="Toggle engine (L)"]')!
+    expect(threatBtn).not.toBeNull()
+    expect(threatBtn.textContent).toContain('Threat')
+    expect(threatBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(engineSwitch).not.toBeNull()
+    expect(engineSwitch.textContent).toContain('Engine')
+    expect(engineSwitch.getAttribute('aria-checked')).toBe('true')
+
     threatBtn.click()
-    engineBtn.click()
+    engineSwitch.click()
     expect(toggleThreat).toHaveBeenCalledTimes(1)
     expect(toggleEnabled).toHaveBeenCalledTimes(1)
     dom.remove()
   })
 
-  it('hides PV rows when engine is off', () => {
+  it('numbers PV rows starting with ellipsis when Black is to move', () => {
+    const ceval = new Ceval(undefined, () => {})
+    ceval.enabled = true
+    ceval.lines = [{ eval: { cp: -30 }, pv: ['g8f6', 'd2d4', 'e7e6'], sans: ['Nf6', 'd4', 'e6'], depth: 14 }]
+    const blackFen = 'rnbqkb1r/pppp1ppp/5n2/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 14'
+
+    const dom = render(cevalBox(ceval, () => {}, blackFen))
+    const row = dom.querySelector<HTMLButtonElement>('.pv-row.ceval-pv')!
+    expect(row.textContent).toContain('14... Nf6 15. d4 e6')
+    dom.remove()
+  })
+
+  it('hides Threat button and PV rows when engine is off', () => {
     const ceval = new Ceval(undefined, () => {})
     ceval.enabled = false
     ceval.lines = [{ eval: { cp: 80 }, pv: ['e2e4'], sans: ['e4'], depth: 12 }]
     const dom = render(cevalBox(ceval, () => {}))
     expect(dom.textContent).toContain('Off')
     expect(dom.querySelectorAll('.pv-row')).toHaveLength(0)
+    expect(dom.querySelector('button[title="Show threat (X)"]')).toBeNull()
+    const engineSwitch = dom.querySelector<HTMLButtonElement>('button[role="switch"][title="Toggle engine (L)"]')!
+    expect(engineSwitch).not.toBeNull()
+    expect(engineSwitch.getAttribute('aria-checked')).toBe('false')
     dom.remove()
   })
 })

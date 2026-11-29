@@ -5,7 +5,7 @@ import { nodeAt, type AnalysisNode, type Path } from '../analysis/tree'
 import type { Eval } from '../db'
 import { el } from '../el'
 import { evalText } from './moves'
-import { judgMark } from './ui'
+import { icon, judgMark } from './ui'
 
 export function evalWhitePct(ev?: Eval): number {
   if (!ev) return 50
@@ -17,9 +17,20 @@ export function evalWhitePct(ev?: Eval): number {
   return Math.max(5, Math.min(95, pct))
 }
 
-export function evalBar(ev?: Eval, flipped = false): VNode {
-  const pct = evalWhitePct(ev)
-  const label = ev ? evalText(ev) : ''
+function evalBarLabel(ev: Eval): string {
+  if (ev.mate !== undefined) return evalText(ev)
+  if (ev.cp === undefined || Math.abs(ev.cp) >= 10000) return ''
+  if (Math.abs(ev.cp) >= 1000) {
+    const p = Math.max(-99, Math.min(99, Math.round(ev.cp / 100)))
+    return (p > 0 ? '+' : '') + String(p).replace('-', '−')
+  }
+  return evalText(ev)
+}
+
+export function evalBar(ev?: Eval, flipped = false, fallback?: Eval): VNode {
+  const active = ev ?? fallback
+  const pct = evalWhitePct(active)
+  const label = active ? evalBarLabel(active) : ''
   const whiteAdv = pct >= 50
   return el(
     'div',
@@ -42,31 +53,96 @@ export function evalBar(ev?: Eval, flipped = false): VNode {
   )
 }
 
-export function cevalBox(ceval: Ceval, onPlayLine: (ucis: string[]) => void): VNode {
+function formatPv(sans: string[], fen?: string): string {
+  if (!fen || !sans.length) return sans.join(' ')
+  const parts = fen.trim().split(/\s+/)
+  const turn = parts[1]
+  if (turn !== 'w' && turn !== 'b') return sans.join(' ')
+  const parsed = Number.parseInt(parts[5] ?? '1', 10)
+  let moveNo = Number.isFinite(parsed) && parsed > 0 ? parsed : 1
+  let white = turn === 'w'
+  const out: string[] = []
+  for (let i = 0; i < sans.length; i++) {
+    if (white) {
+      out.push(`${moveNo}. ${sans[i]}`)
+    } else if (i === 0) {
+      out.push(`${moveNo}... ${sans[i]}`)
+      moveNo++
+    } else {
+      out.push(sans[i])
+      moveNo++
+    }
+    white = !white
+  }
+  return out.join(' ')
+}
+
+export function cevalBox(ceval: Ceval, onPlayLine: (ucis: string[]) => void, fen?: string): VNode {
   const top = ceval.lines[0]
   const scoreText = !ceval.enabled ? 'Off' : top ? evalText(top.eval) || (top.eval.cp && top.eval.cp >= 10000 ? '1-0' : top.eval.cp && top.eval.cp <= -10000 ? '0-1' : '0.0') : ceval.searching ? '...' : '-'
-  const toggleBtn = (text: string, title: string, active: boolean, disabled: boolean, onClick: () => void) =>
-    el(
-      'button',
-      'inline-flex h-8 min-w-8 items-center justify-center rounded-md px-2 font-mono text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:h-7',
-      {
-        attrs: { type: 'button', title, 'aria-pressed': String(active), disabled },
-        class: {
-          'bg-accent': active,
-          'text-bg': active,
-          'border': !active,
-          'border-line': !active,
-          'bg-raised': !active,
-          'text-dim': !active,
-          'hover:bg-hover': !active,
-          'active:bg-press': !active,
-        },
-        on: { click: onClick },
-      },
-      text,
-    )
 
-  const header = el('div', 'ceval-head flex items-center gap-2 px-3 py-2', [
+  const threatBtn = ceval.enabled
+    ? el(
+        'button',
+        'inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors sm:min-h-8',
+        {
+          attrs: { type: 'button', title: 'Show threat (X)', 'aria-pressed': String(ceval.threat) },
+          class: {
+            'bg-accent': ceval.threat,
+            'text-bg': ceval.threat,
+            border: !ceval.threat,
+            'border-line': !ceval.threat,
+            'bg-raised': !ceval.threat,
+            'text-dim': !ceval.threat,
+            'hover:bg-hover': !ceval.threat,
+            'active:bg-press': !ceval.threat,
+          },
+          on: { click: () => ceval.toggleThreat() },
+        },
+        [icon('target', 15), 'Threat'],
+      )
+    : null
+
+  const engineSwitch = el(
+    'button',
+    'inline-flex min-h-11 items-center gap-2 rounded-md px-1.5 text-xs font-medium transition-colors hover:bg-hover active:bg-press sm:min-h-8',
+    {
+      attrs: {
+        type: 'button',
+        role: 'switch',
+        'aria-checked': String(ceval.enabled),
+        title: 'Toggle engine (L)',
+      },
+      on: { click: () => ceval.toggleEnabled() },
+    },
+    [
+      el('span', ceval.enabled ? 'text-fg' : 'text-dim', 'Engine'),
+      el(
+        'span',
+        'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors',
+        {
+          class: {
+            'border-accent': ceval.enabled,
+            'bg-accent': ceval.enabled,
+            'border-line-strong': !ceval.enabled,
+            'bg-raised': !ceval.enabled,
+          },
+        },
+        [
+          el('span', 'inline-block size-3.5 rounded-full transition-transform', {
+            class: {
+              'translate-x-4': ceval.enabled,
+              'bg-bg': ceval.enabled,
+              'translate-x-0.5': !ceval.enabled,
+              'bg-dim': !ceval.enabled,
+            },
+          }),
+        ],
+      ),
+    ],
+  )
+
+  const header = el('div', 'ceval-head flex items-center gap-2 px-3 py-1.5', [
     el(
       'span',
       'inline-flex min-w-12 items-center justify-center rounded-md border border-line bg-raised/80 px-1.5 py-0.5 font-mono text-xs font-bold tabular-nums',
@@ -76,10 +152,7 @@ export function cevalBox(ceval: Ceval, onPlayLine: (ucis: string[]) => void): VN
     ceval.enabled && ceval.depth > 0
       ? el('span', 'ceval-depth font-mono text-[11px] tabular-nums text-dim', { attrs: { 'data-ceval-depth': String(ceval.depth) } }, `d${ceval.depth}`)
       : null,
-    el('div', 'ml-auto flex items-center gap-1.5', [
-      toggleBtn('X', 'Show threat (X)', ceval.threat, !ceval.enabled, () => ceval.toggleThreat()),
-      toggleBtn('L', 'Toggle engine (L)', ceval.enabled, false, () => ceval.toggleEnabled()),
-    ]),
+    el('div', 'ml-auto flex items-center gap-1.5', [threatBtn, engineSwitch]),
   ])
 
   if (!ceval.enabled) return el('div', 'ceval-box', [header])
@@ -87,16 +160,17 @@ export function cevalBox(ceval: Ceval, onPlayLine: (ucis: string[]) => void): VN
   const rows: VNode[] = ceval.lines.slice(0, 3).map(line => {
     const lineEval = evalText(line.eval)
     const ucis = line.sans.length ? line.pv.slice(0, line.sans.length) : line.pv
+    const movesText = formatPv(line.sans, fen)
     return el(
       'button',
-      'pv-row ceval-pv flex w-full items-baseline gap-2.5 border-l-2 border-transparent px-3 py-1.5 text-left text-xs transition-colors hover:border-accent/60 hover:bg-hover active:bg-press disabled:cursor-default disabled:opacity-60',
+      'pv-row ceval-pv group flex w-full cursor-pointer items-baseline gap-2.5 border-l-2 border-transparent px-3 py-1.5 text-left text-xs transition-colors hover:border-accent/60 hover:bg-hover active:bg-press disabled:cursor-default disabled:opacity-60',
       {
-        attrs: { type: 'button', disabled: !ucis.length },
+        attrs: { type: 'button', disabled: !ucis.length, ...(ucis.length ? { title: 'Play first move' } : {}) },
         on: { click: () => ucis.length && onPlayLine(ucis) },
       },
       [
         el('span', 'w-12 shrink-0 rounded bg-raised/75 px-1 py-0.5 text-center font-mono text-[11px] font-semibold tabular-nums text-fg', lineEval || '-'),
-        el('span', 'min-w-0 flex-1 truncate text-fg/85', line.sans.join(' ')),
+        el('span', 'min-w-0 flex-1 truncate text-fg/85 transition-colors group-hover:text-fg', movesText),
       ],
     )
   })
@@ -232,7 +306,7 @@ export function treeView(
   const atStart = activeKey === effectiveBase.join(' ')
   return el(
     'div',
-    'moves max-h-64 md:max-h-80',
+    'moves max-h-72 wide:max-h-[min(32rem,55dvh)]',
     {
       attrs: { 'data-path': activeKey },
       hook: {

@@ -26,17 +26,11 @@ function skeleton(): VNode {
   return el('div', 'mx-auto max-w-2xl space-y-4', [loadingBlock('h-40'), loadingBlock('h-6'), loadingBlock('h-40')])
 }
 
-// The single home of the band rule: Settings -> "What counts". Other
-// surfaces link here instead of restating the definition.
-export function whatCountsLink(): VNode {
-  return el('a', 'underline decoration-dotted underline-offset-2', { attrs: { href: '#/settings' } }, 'What counts?')
-}
-
 function nextCard(ctrl: Ctrl, n: Next): VNode {
   return card(
     [
       el('p', 'text-center font-display text-2xl tracking-tight', [n.label, n.count ? el('span', 'tabular-nums', ` ${n.count}`) : null]),
-      n.go === 'play' ? el('p', 'mt-1 text-center text-sm tabular-nums text-dim', `about ${ctrl.maiaLevel}`) : null,
+      n.go === 'play' ? el('p', 'mt-1 text-center text-sm tabular-nums text-dim', `~${ctrl.maiaLevel}`) : null,
       el('div', 'mt-4 grid', [button('Start', () => void ctrl.goNext())]),
     ],
     'p-4',
@@ -73,11 +67,17 @@ function streakLine(ctrl: Ctrl): VNode | null {
   const { streak, weeks } = t
   const best = Math.max(streak.best, streak.current)
   return el('div', 'flex items-center justify-between gap-4 rounded-lg border border-line bg-surface px-4 py-3', [
-    el('p', 'text-sm', { attrs: { title: `Best ${best}` } }, [
+    el('p', 'text-sm', [
       el('span', 'font-display text-2xl tracking-tight tabular-nums', String(streak.current)),
-      ` clean ${streak.current === 1 ? 'game' : 'games'}`,
+      ` ${streak.current === 1 ? 'blunder-free game' : 'blunder-free games'}`,
+      el('span', 'ml-2 text-xs tabular-nums text-dim', `Best ${best}`),
     ]),
-    weeks.some(w => w.games) ? weekBars(weeks) : null,
+    weeks.some(w => w.games)
+      ? el('div', 'flex shrink-0 flex-col items-end gap-1', [
+          weekBars(weeks),
+          el('p', 'text-xs text-dim', 'Last 8 weeks'),
+        ])
+      : null,
   ])
 }
 
@@ -85,15 +85,20 @@ const row = (href: string, name: string, value: string) =>
   listRow(href, [el('span', 'min-w-0 flex-1 truncate font-medium', name), el('span', 'shrink-0 text-sm tabular-nums text-dim', value), el('span', 'text-dim', [icon('next', 16)])])
 
 function rows(ctrl: Ctrl, n: Next): VNode | null {
+  const d = ctrl.due
+  const openingsValue = d?.reviews ? `${d.reviews} due` : d?.fresh ? `${d.fresh} new` : ''
   const items = [
-    n.go !== 'play' ? row('#/play', 'Play Maia', `about ${ctrl.maiaLevel}`) : null,
+    n.go !== 'play' ? row('#/play', 'Play Maia', `~${ctrl.maiaLevel}`) : null,
+    n.go !== 'reviews' && n.go !== 'learn' ? row('#/openings', 'Openings', openingsValue) : null,
+    n.go !== 'practice' ? row('#/practice', 'Practice', d?.practice ? `${d.practice} open` : '') : null,
+    row('#/games', 'Games', ctrl.counts.games ? String(ctrl.counts.games) : ''),
   ].filter(r => r !== null)
   if (!items.length) return null
   return rowList(items, 'overflow-hidden rounded-lg border border-line bg-surface')
 }
 
 // One quiet note after a band change: no accent border, expires after
-// three days, dismissible. The rule itself lives in Settings -> "What counts".
+// three days, dismissible.
 function bandNote(ctrl: Ctrl): VNode | null {
   const hist = ctrl.profile?.bandHistory ?? []
   const last = hist.at(-1)
@@ -105,7 +110,7 @@ function bandNote(ctrl: Ctrl): VNode | null {
   const extra = up && last.band === 'club' ? ' Holding practice unlocked.' : ''
   return card([
     el('div', 'flex items-start justify-between gap-3', [
-      el('p', 'text-sm', [`Level changed to ${last.band}.${extra} `, whatCountsLink()]),
+      el('p', 'text-sm', `Level changed to ${last.band}.${extra}`),
       el(
         'button',
         btnClass('quiet', 'icon'),

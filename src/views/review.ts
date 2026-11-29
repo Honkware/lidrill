@@ -8,13 +8,14 @@ import { deviation } from '../lichess/repertoire'
 import { cevalBox, evalBar, treeView, wheelBoard } from './analysis'
 import { score } from './moves'
 import { timeCard } from './time'
-import { board, boardScreen, btnClass, button, dateLabel, icon, jumps, JUDGMENTS, judgColor, loading, plural } from './ui'
+import { board, boardScreen, btnClass, dateLabel, icon, jumps, JUDGMENTS, judgColor, loading, plural } from './ui'
 
 export function gameView(ctrl: Ctrl): VNode {
   const v = ctrl.gameView
   if (!v) return loading()
   const g = v.game
-  const bar = v.ceval.enabled ? evalBar(v.ceval.lines[0]?.eval ?? v.node.eval, v.orientation === 'black') : null
+  const liveEval = v.ceval.enabled ? v.ceval.lines[0]?.eval : undefined
+  const bar = v.ceval.enabled || v.node.eval ? evalBar(liveEval, v.orientation === 'black', v.node.eval) : null
   const b = wheelBoard(
     board(g.id, e => v.mount(e)),
     () => true,
@@ -25,7 +26,7 @@ export function gameView(ctrl: Ctrl): VNode {
       el('p', 'text-xs text-dim', `${g.result === 'win' ? 'Won' : g.result === 'loss' ? 'Lost' : 'Drew'} as ${g.color} · ${g.opening || g.eco || 'unknown opening'} · ${dateLabel(g.playedAt)}`),
       advice(v),
     ]),
-    cevalBox(v.ceval, ucis => v.playLine(ucis.slice(0, 1))),
+    cevalBox(v.ceval, ucis => v.playLine(ucis.slice(0, 1)), v.node.fen),
     treeView(v.root, v.path, { onJump: path => v.goPath(path), result: score(g.result, g.color) }),
   ])
   return boardScreen({
@@ -36,9 +37,13 @@ export function gameView(ctrl: Ctrl): VNode {
     controls: jumps(v.path.length, 0, v.branchLen, i => v.goBranch(i)),
     side: [
       rail,
-      el('div', 'flex flex-wrap gap-2', [
-        v.puzzles.length ? button(`Replay ${plural(v.puzzles.length, 'turning point')}`, () => ctrl.go('replay', g.id)) : null,
-        v.puzzles.length && ctrl.auth && g.site === 'lichess' ? button('Send to Lichess study', () => ctrl.sendStudy(g.id), 'plain') : null,
+      el('div', 'flex flex-wrap items-center gap-2', [
+        v.puzzles.length
+          ? el('button', btnClass('primary', 'sm'), { attrs: { type: 'button' }, on: { click: () => ctrl.go('replay', g.id) } }, `Replay ${plural(v.puzzles.length, 'turning point')}`)
+          : null,
+        v.puzzles.length && ctrl.auth && g.site === 'lichess'
+          ? el('button', btnClass('plain', 'sm'), { attrs: { type: 'button' }, on: { click: () => ctrl.sendStudy(g.id) } }, 'Send to Lichess study')
+          : null,
         g.url
           ? el('a', btnClass('quiet', 'sm'), { attrs: { href: g.url, target: '_blank', rel: 'noopener' } }, [
               `Open on ${g.site === 'lichess' ? 'Lichess' : 'Chess.com'}`,
@@ -62,7 +67,7 @@ function advice(v: GameView): VNode | null {
       const n = v.judged(j).length
       const text = [el('strong', 'tabular-nums', String(n)), ` ${n === 1 ? j : many}`]
       return n
-        ? el('button', `rounded-md px-2 py-1 transition-colors hover:bg-hover ${judgColor[j]}`, { attrs: { type: 'button' }, on: { click: () => v.nextJudged(j) } }, text)
+        ? el('button', `rounded-md border border-line/60 px-2 py-1 transition-colors hover:bg-raised active:bg-press ${judgColor[j]}`, { attrs: { type: 'button' }, on: { click: () => v.nextJudged(j) } }, text)
         : el('span', 'px-2 py-1 text-dim opacity-60', text)
     }),
   ])

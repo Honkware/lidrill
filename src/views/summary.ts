@@ -47,9 +47,12 @@ export function summary(ctrl: Ctrl, s: Summary): VNode {
           ),
         ])
       : null,
-    s.more?.length ? el('div', 'flex flex-wrap gap-2', s.more) : null,
-    // The sample run ends on the sign-in beside it, not on a next thing
-    ctrl.sample ? null : el('div', 'primary-action bg-bg py-2', [nextButtons(ctrl)]),
+    s.more?.length
+      ? el('div', 'primary-action flex flex-wrap gap-2 bg-bg py-2', [...s.more, ctrl.sample ? null : button('Today', () => ctrl.go('train', 'day'), 'quiet')])
+      : // The sample run ends on the sign-in beside it, not on a next thing
+        ctrl.sample
+        ? null
+        : el('div', 'primary-action bg-bg py-2', [nextButtons(ctrl)]),
   ])
 }
 

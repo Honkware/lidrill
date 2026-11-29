@@ -9,8 +9,8 @@ import { icon, listRow, rowList } from './ui'
 export function moreMenu(ctrl: Ctrl): VNode {
   const d = ctrl.due
   const menu = rowList([
-    row('Play Maia', `about ${ctrl.maiaLevel}`, '#/play'),
-    row('Practice', d ? `${d.practice} open` : '', '#/practice'),
+    row('Play Maia', `~${ctrl.maiaLevel}`, '#/play'),
+    row('Practice', d?.practice ? `${d.practice} open` : '', '#/practice'),
     row('Games', String(ctrl.counts.games), '#/games'),
     row('Settings', '', '#/settings'),
   ])
