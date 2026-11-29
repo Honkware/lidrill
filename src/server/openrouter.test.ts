@@ -52,4 +52,16 @@ describe('openRouter caller', () => {
     const r = await openRouter('key')(pinned)
     expect(r).toEqual({ cost: 0.0001, model: 'x' })
   })
+
+  it('sets reasoning effort to none in fast mode and low by default', async () => {
+    const bodies: Record<string, unknown>[] = []
+    vi.stubGlobal('fetch', async (_url: string, init?: { body?: string }) => {
+      bodies.push(JSON.parse(init!.body!))
+      return new Response(JSON.stringify({ model: pinned.model, choices: [{ message: { content: '{}' } }], usage: { cost: 0 } }), { status: 200 })
+    })
+    await openRouter('key')(pinned)
+    await openRouter('key', 12_000, undefined, true)(pinned)
+    expect(bodies[0].reasoning).toEqual({ exclude: true, effort: 'low' })
+    expect(bodies[1].reasoning).toEqual({ exclude: true, effort: 'none' })
+  })
 })

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { templateFloor } from './floor'
-import { AUTO_ROUTER_SLUG, MODELS, narrate, promptView, prune, type Caller, type LlmCall } from './narrate'
+import { AUTO_ROUTER_SLUG, canNarrate, MODELS, narrate, promptView, prune, type Caller, type LlmCall } from './narrate'
 import { buildPacket, dedupeKey, nullMoveFen, packetHash, packetProblems, stampTier, validPacket, validReport, type Certificate, type EngineReport, type EngineRun, type Packet } from './packet'
 import { renderSlot, renderText, type Slot } from './render'
 import { validateSlots } from './slots'
@@ -644,6 +644,37 @@ describe('narrator pipeline', () => {
     expect(calls[1].model).toBe(MODELS.lint.model)
     expect(calls[0].routing).toBeUndefined()
     expect(calls[1].routing).toBeUndefined()
+  })
+
+  it('canNarrate mirrors the narrator pre-checks', () => {
+    expect(canNarrate(p)).toBe(true)
+    expect(canNarrate(packetOf(legalReport()))).toBe(true)
+    const shallow = packetOf(forkReport({ best: forkReport().best.map(r => ({ ...r, depth: 18 })) }))
+    expect(canNarrate(shallow)).toBe(false)
+    const medium = packetOf(forkReport({ threat: [run([{ pv: ['a8a1'], eval: cp(-400) }]), run([{ pv: ['a8a1'], eval: cp(-400) }])] }))
+    expect(canNarrate(medium)).toBe(false)
+    const noTerm = packetOf(forkReport())
+    noTerm.didactic.motifCert = null
+    expect(canNarrate(noTerm)).toBe(false)
+  })
+
+  it('fast mode serves a clean traced draft in one pass and floors invalid or untraced drafts without extra calls', async () => {
+    const clean = caller([{ slots: good() }])
+    const ok = await narrate(p, clean.call, { membership: 'miss' }, { fast: true })
+    expect(ok).toMatchObject({ source: 'model', path: 'one-pass', calls: 1, draftLints: [] })
+    expect(clean.calls.map(c => c.pass)).toEqual(['draft'])
+
+    const bad = { slots: [{ slot: 'whatHappened', text: 'Ke2 lost a rook.', refs: [] }] }
+    const invalid = caller([bad, { slots: good() }])
+    const flooredInvalid = await narrate(p, invalid.call, { membership: 'miss' }, { fast: true })
+    expect(flooredInvalid).toMatchObject({ source: 'floor', path: 'floor', calls: 1 })
+    expect(flooredInvalid.reason).toMatch(/draft failed/)
+    expect(invalid.calls.map(c => c.pass)).toEqual(['draft'])
+
+    const loose = caller([{ slots: unsure() }], claimsFor(unsure()))
+    const flooredLoose = await narrate(p, loose.call, { membership: 'miss' }, { fast: true })
+    expect(flooredLoose).toMatchObject({ source: 'floor', path: 'floor', calls: 1 })
+    expect(loose.calls.map(c => c.pass)).toEqual(['draft'])
   })
 })
 

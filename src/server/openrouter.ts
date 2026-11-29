@@ -34,7 +34,7 @@ export type CallLog = (t: CallTelemetry) => void
 
 const jsonLine = (t: CallTelemetry) => console.warn(`llm-call ${JSON.stringify(t)}`)
 
-export function openRouter(apiKey: string, timeoutMs = 45_000, log: CallLog = jsonLine): Caller {
+export function openRouter(apiKey: string, timeoutMs = 45_000, log: CallLog = jsonLine, fast = false): Caller {
   return async c => {
     const t0 = Date.now()
     const done = (outcome: string, extra: Partial<CallTelemetry> = {}): CallTelemetry => ({ pass: c.pass, model: c.model, outcome, latencyMs: Date.now() - t0, ...extra })
@@ -55,7 +55,7 @@ export function openRouter(apiKey: string, timeoutMs = 45_000, log: CallLog = js
           response_format: { type: 'json_schema', json_schema: { name: c.pass === 'decompose' ? 'claims' : 'slots', strict: true, schema: c.schema } },
           provider: { require_parameters: true, ...(c.routing ? { max_price: { prompt: c.routing.usdPerMTokIn, completion: c.routing.usdPerMTokOut } } : {}) },
           ...(c.routing ? { plugins: [{ id: 'auto-router', cost_tier: 'low' }] } : {}),
-          reasoning: { exclude: true, effort: 'low' },
+          reasoning: { exclude: true, effort: fast ? 'none' : 'low' },
           usage: { include: true },
         }),
       })

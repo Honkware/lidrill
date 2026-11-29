@@ -61,9 +61,10 @@ export const PRUNE_MAX = 0.3
 // routing - the tests assert router fields appear on no production call.
 export const AUTO_ROUTER_SLUG = 'openrouter/auto'
 
-// Explicit opt-in for the auto-router experiment, off by default
+// Explicit opt-in for the auto-router experiment or single-pass fast mode, off by default
 export interface NarrateOptions {
   autoRouter?: boolean
+  fast?: boolean
 }
 
 export const SYSTEM_V2 = [
@@ -227,22 +228,32 @@ export function decomposeAskFor(view: string, slots: Slot[]): string {
   return `Facts packet:\n${view}\n\nExplanation in ref form:\n${JSON.stringify({ slots })}\n\nSplit every slot into its atomic claims. For each claim give the slot, its exact text (a substring of the slot text), the fact ids it rests on (from its {ref:…} and NO_THREAT tokens), and its tense: past, present, or none if it states no fact. Cover all the text.`
 }
 
+function narrateRefusal(p: Packet): string | undefined {
+  if (p.meta.certification.status !== 'certified') return `not certified: ${p.meta.certification.refusals.join('; ')}`
+  // The pattern slot must name a certified term. A quiet
+  // position with a certified threat names the meeting-the-threat gloss; one
+  // with nothing certified floors by design until the library grows
+  // strategic entries (outpost, weak square...)
+  if (!p.didactic.motifCert && !p.certificates.some(c => c.type === 'mate') && p.threatStatus !== 'certified')
+    return 'no certified term for the pattern slot'
+  // A direct mate ends the game at the move: an uncertified threat can't
+  // matter, so it is no longer a floor reason
+  if (p.threatStatus === 'uncertified' && !p.position.check.before && p.best.mateIn !== 1) return 'threat not certified'
+  return undefined
+}
+
+export function canNarrate(p: Packet): boolean {
+  return narrateRefusal(p) === undefined
+}
+
 export async function narrate(p: Packet, call: Caller, solve: SolveInput = { membership: 'miss' }, opts: NarrateOptions = {}): Promise<Narration> {
   let calls = 0
   let cost = 0
   const models: string[] = []
   const frame: FrameContext = { membership: solve.membership, solvingRef: solvingRefOf(solve.move, p) }
   const floor = (reason: string): Narration => ({ slots: templateFloor(p, frame), source: 'floor', reason, calls, cost, models, frame: frame.membership, path: 'floor' })
-  if (p.meta.certification.status !== 'certified') return floor(`not certified: ${p.meta.certification.refusals.join('; ')}`)
-  // The pattern slot must name a certified term. A quiet
-  // position with a certified threat names the meeting-the-threat gloss; one
-  // with nothing certified floors by design until the library grows
-  // strategic entries (outpost, weak square…)
-  if (!p.didactic.motifCert && !p.certificates.some(c => c.type === 'mate') && p.threatStatus !== 'certified')
-    return floor('no certified term for the pattern slot')
-  // A direct mate ends the game at the move: an uncertified threat can't
-  // matter, so it is no longer a floor reason
-  if (p.threatStatus === 'uncertified' && !p.position.check.before && p.best.mateIn !== 1) return floor('threat not certified')
+  const refusal = narrateRefusal(p)
+  if (refusal) return floor(refusal)
 
   const view = JSON.stringify(promptView(p, frame))
   const slotSchema = SLOT_SCHEMA(p.didactic.habitSlotId ? 4 : 3)
@@ -276,6 +287,12 @@ export async function narrate(p: Packet, call: Caller, solve: SolveInput = { mem
 
   let draft = await ask('draft', `Facts packet:\n${view}\n\nWrite the slots.`, 'draft', slotSchema)
   let verdict = validateSlots(draft, p, frame)
+  if (opts.fast) {
+    if (!verdict.ok) return { ...floor(`draft failed: ${verdict.violations.slice(0, 3).join('; ')}`), draftLints: verdict.violations }
+    const loose = untraced(verdict.slots!, p)
+    if (loose.length) return { ...floor('untraced claim in fast mode'), untraced: loose, draftLints: verdict.violations, draft: verdict.slots }
+    return { slots: verdict.slots!, source: 'model', calls, cost, models, frame: frame.membership, path: 'one-pass', draftLints: [], draft: verdict.slots }
+  }
   const repaired = !verdict.ok
   if (!verdict.ok) {
     const again = await ask('repair', `Facts packet:\n${view}\n\nYour draft:\n${JSON.stringify(draft ?? null)}\n\nFix every problem and answer with the slots again:\n- ${verdict.violations.slice(0, 20).join('\n- ')}`, 'draft', slotSchema)

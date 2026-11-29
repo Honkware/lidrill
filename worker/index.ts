@@ -169,7 +169,7 @@ async function narrateAndCache(pkt: Packet, solved: string | undefined, cacheKey
 
   const n = problems.length
     ? { slots: templateFloor(pkt, { membership: solve.membership, solvingRef: solve.membership === 'set' ? (pkt.alternatives.find(a => a.uci === solved)?.id ?? undefined) : undefined }), source: 'floor' as const, reason: `packet self-check: ${problems[0]}`, calls: 0, cost: 0, models: [], path: 'floor' as const }
-    : await narrate(pkt, openRouter(env.OPENROUTER_API_KEY), solve)
+    : await narrate(pkt, openRouter(env.OPENROUTER_API_KEY, 12_000, undefined, true), solve, { fast: true })
   const a: Answer = { slots: n.slots, packet: pkt, source: n.source, reason: n.reason, models: n.models, frame: solve.membership }
   keep(a)
   // A floor is not stored: the next ask may get a draft that passes
@@ -246,6 +246,14 @@ async function explain(request: Request, env: Env, ctx: { waitUntil(p: Promise<u
   if (!built.ok) return json({ error: `That position can't be explained (${built.error}).` }, 422)
   const pkt = reconcileWithLine(stampTier(built.packet, 'client-lite'), report.lineCp)
   pkt.meta.packetHash = await packetHash({ fen: report.fen, solution: report.solution, band: report.band })
+  if (report.tried === undefined && env.PACKETS && !packetProblems(pkt).length) {
+    const hash = pkt.meta.packetHash
+    ctx.waitUntil(
+      env.PACKETS.get(hash)
+        .then(existing => (existing ? undefined : env.PACKETS.put(hash, JSON.stringify(pkt), { expirationTtl: PACKET_TTL })))
+        .catch(() => {}),
+    )
+  }
 
   // A packet that fails its own self-check never reaches the model
   return narrateAndCache(pkt, solved, cacheKey, ctx, env)

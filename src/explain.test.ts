@@ -153,7 +153,7 @@ describe('explain', () => {
     expect(isCurrent(row, 'club')).toBe(true)
   })
 
-  it('packet-miss falls back to certify-and-POST and uploads the packet fire-and-forget', async () => {
+  it('packet-miss falls back to certify-and-POST without a redundant /api/packet upload', async () => {
     const engineCalls: [string, CertifyOptions][] = []
     const uploads: string[] = []
     vi.stubGlobal('fetch', async (url: string, init?: { body?: string }) => {
@@ -172,15 +172,13 @@ describe('explain', () => {
     const e = await explain(puzzle, [fakeEngine(engineCalls)], { band: 'club' })
     expect(e.floor).toBe(true)
     expect(engineCalls.length).toBeGreaterThan(0) // the fallback ran the engine
-    await vi.waitFor(() => expect(uploads).toHaveLength(1))
-    expect(JSON.parse(uploads[0])).toMatchObject({ tier: 'client-lite', schema: 'lidrill-report/1' })
+    expect(uploads).toEqual([])
     expect((await db.explanations.get(rowId(puzzle.id)))?.certTier).toBe('client-lite')
   })
 
-  it('any slim failure (network error, upload failure) fails closed to the same fallback', async () => {
+  it('any slim failure (network error) fails closed to the same fallback', async () => {
     vi.stubGlobal('fetch', async (url: string, init?: { body?: string }) => {
       if (url === '/api/challenge') return new Response(JSON.stringify({ nonce: 'abc', exp: Date.now() + 60000, bits: 4, sig: 's' }))
-      if (url === '/api/packet') return new Response(JSON.stringify({ error: 'nope' }), { status: 500 }) // uploads are lazy
       const body = JSON.parse(init!.body!)
       if (body.v === 2) throw new Error('network down')
       const report = validReport(body)!
@@ -191,5 +189,95 @@ describe('explain', () => {
     const e = await explain(puzzle, [fakeEngine()], { band: 'club' })
     expect(e.floor).toBe(true)
     expect((await db.explanations.get(rowId(puzzle.id)))?.certTier).toBe('client-lite')
+  })
+
+  it('fires onFloor immediately before /api/explain resolves and upgrades on model response', async () => {
+    let releaseExplain!: () => void
+    const explainGate = new Promise<void>(r => {
+      releaseExplain = r
+    })
+    const floors: { floor: boolean; slots: string[] }[] = []
+    vi.stubGlobal('fetch', async (url: string, init?: { body?: string }) => {
+      if (url === '/api/challenge') return new Response(JSON.stringify({ nonce: 'abc', exp: Date.now() + 60000, bits: 4, sig: 's' }))
+      const body = JSON.parse(init!.body!)
+      if (body.v === 2) return new Response(JSON.stringify({ error: 'packet-miss' }), { status: 404 })
+      await explainGate
+      const report = validReport(body)!
+      const built = buildPacket(report)
+      if (!built.ok) throw new Error(built.error)
+      return new Response(JSON.stringify({ slots: templateFloor(built.packet), packet: built.packet, source: 'model', version: EXPLAIN_VERSION }))
+    })
+
+    const pending = explain(puzzle, [fakeEngine()], { band: 'club' }, undefined, undefined, undefined, r => {
+      floors.push({ floor: r.floor, slots: r.slots.map(s => s.slot) })
+    })
+    await vi.waitFor(() => expect(floors).toHaveLength(1))
+    expect(floors[0]).toEqual({ floor: true, slots: ['whatHappened', 'why', 'pattern', 'nextTime'] })
+
+    releaseExplain()
+    const final = await pending
+    expect(final.floor).toBe(false)
+  })
+
+  it('returns the local floor result gracefully when /api/explain fails after onFloor', async () => {
+    const floors: boolean[] = []
+    vi.stubGlobal('fetch', async (url: string, init?: { body?: string }) => {
+      if (url === '/api/challenge') return new Response(JSON.stringify({ nonce: 'abc', exp: Date.now() + 60000, bits: 4, sig: 's' }))
+      const body = JSON.parse(init!.body!)
+      if (body.v === 2) return new Response(JSON.stringify({ error: 'packet-miss' }), { status: 404 })
+      return new Response(JSON.stringify({ error: 'server busy' }), { status: 503 })
+    })
+
+    const res = await explain(puzzle, [fakeEngine()], { band: 'club' }, undefined, undefined, undefined, r => floors.push(r.floor))
+    expect(floors).toEqual([true])
+    expect(res.floor).toBe(true)
+    expect(res.slots.map(s => s.slot)).toEqual(['whatHappened', 'why', 'pattern', 'nextTime'])
+  })
+
+  it('skips explainSlim when tried is set or certs are already cached, and never calls /api/packet', async () => {
+    const requests: { url: string; v?: number }[] = []
+    vi.stubGlobal('fetch', async (url: string, init?: { body?: string }) => {
+      const body = init?.body ? (JSON.parse(init.body) as { v?: number }) : undefined
+      requests.push({ url, v: body?.v })
+      if (url === '/api/challenge') return new Response(JSON.stringify({ nonce: 'abc', exp: Date.now() + 60000, bits: 4, sig: 's' }))
+      const report = validReport(body)!
+      const built = buildPacket(report)
+      if (!built.ok) throw new Error(built.error)
+      return new Response(JSON.stringify({ slots: templateFloor(built.packet), packet: built.packet, source: 'model', version: EXPLAIN_VERSION }))
+    })
+
+    // With tried set: no v2 slim request, no /api/packet upload
+    await explain(puzzle, [fakeEngine()], { band: 'club' }, 'd5f6')
+    expect(requests.some(r => r.v === 2)).toBe(false)
+    expect(requests.some(r => r.url === '/api/packet')).toBe(false)
+    expect(requests.filter(r => r.url === '/api/explain')).toHaveLength(1)
+
+    // Now db.certs has a current entry for puzzle.id: calling without tried also skips slim
+    requests.length = 0
+    await explain(puzzle, [fakeEngine()], { band: 'club' })
+    expect(requests.some(r => r.v === 2)).toBe(false)
+    expect(requests.filter(r => r.url === '/api/explain')).toHaveLength(1)
+  })
+
+  it('skips /api/explain completely when the packet cannot be narrated', async () => {
+    const fetched: string[] = []
+    vi.stubGlobal('fetch', async (url: string) => {
+      fetched.push(url)
+      return new Response(JSON.stringify({ error: 'unexpected' }), { status: 500 })
+    })
+    const shallowEngine = {
+      certify: async (f: string, o: CertifyOptions) => {
+        const res = await fakeEngine().certify(f, o)
+        return { ...res, depth: 18 }
+      },
+    } as unknown as Engine
+    const floors: boolean[] = []
+    const res = await explain(puzzle, [shallowEngine], { band: 'club' }, 'd5f6', undefined, undefined, r => floors.push(r.floor))
+    expect(floors).toEqual([true])
+    expect(res.floor).toBe(true)
+    expect(fetched).toEqual([])
+    const row = await db.explanations.get(rowId(puzzle.id, 'd5f6'))
+    expect(row?.floor).toBe(true)
+    expect(isCurrent(row, 'club')).toBe(true)
   })
 })

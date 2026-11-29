@@ -282,24 +282,25 @@ describe('POST /api/explain with a model', () => {
     expect(passes.length).toBeGreaterThan(before)
   })
 
-  it('a draft with an invented move is repaired once, then floored and not stored', async () => {
+  it('a draft with an invented move floors in one pass and is not stored', async () => {
     model([invented(), invented()])
     const res = await post('/api/explain', forkReport())
     expect(res.headers.get('x-lidrill-path')).toBe('floor')
-    expect(res.headers.get('x-lidrill-calls')).toBe('2')
-    expect(await res.json()).toMatchObject({ source: 'floor', reason: expect.stringMatching(/repair failed/) })
-    expect(passes).toEqual(['slots', 'slots'])
+    expect(res.headers.get('x-lidrill-calls')).toBe('1')
+    expect(await res.json()).toMatchObject({ source: 'floor', reason: expect.stringMatching(/draft failed/) })
+    expect(passes).toEqual(['slots'])
     expect(stored()).toEqual([])
   })
 
-  it('a draft with a claim no fact holds still goes to the second model, which cuts it', async () => {
+  it('a draft with a claim no fact holds floors in one pass without calling the second model', async () => {
     model([unsupported()])
     const res = await post('/api/explain', forkReport())
-    expect(res.headers.get('x-lidrill-path')).toBe('second-pass')
-    expect(passes).toEqual(['slots', 'claims'])
+    expect(res.headers.get('x-lidrill-path')).toBe('floor')
+    expect(res.headers.get('x-lidrill-calls')).toBe('1')
+    expect(passes).toEqual(['slots'])
     const data = (await res.json()) as { source: string; slots: { slot: string; text: string }[] }
-    expect(data.source).toBe('model')
-    expect(data.slots.find(s => s.slot === 'why')!.text).not.toMatch(/center/)
+    expect(data.source).toBe('floor')
+    expect(stored()).toEqual([])
   })
 
   it('a stored entry that does not read as an explanation is a miss', async () => {
@@ -319,6 +320,21 @@ describe('POST /api/explain v1 (legacy report-in)', () => {
     expect(data.source).toBe('floor')
     expect(data.packet.meta.certification.tier).toBe('client-lite')
     expect(data.packet.meta.certification.policyVersion).toBe('cert/1.0-client')
+  })
+
+  it('stores the built packet via waitUntil when tried is absent, and skips when tried is set', async () => {
+    const refused = forkReport({ best: forkReport().best.map(r => ({ ...r, depth: 18 })) })
+    const withTried = { ...refused, tried: { uci: 'd5e3', runs: [run([{ pv: ['a8a2'], eval: cp(0) }]), run([{ pv: ['a8a2'], eval: cp(10) }])] } }
+    expect((await post('/api/explain', withTried)).status).toBe(200)
+    await new Promise(r => setTimeout(r, 0))
+    expect(puts.filter(p => p.key.startsWith('sha256:'))).toEqual([])
+
+    const res = await post('/api/explain', refused)
+    expect(res.status).toBe(200)
+    const data = (await res.json()) as { packet: { meta: { packetHash: string } } }
+    const hash = data.packet.meta.packetHash
+    await vi.waitFor(() => expect(kv.has(hash)).toBe(true))
+    expect(puts.filter(p => p.key === hash)).toEqual([{ key: hash, ttl: 30 * 86400 }])
   })
 
   it('rejects the pre-packet report shape with the reload prompt', async () => {

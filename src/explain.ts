@@ -3,10 +3,12 @@ import { makeFen, parseFen } from 'chessops/fen'
 import { parseUci } from 'chessops/util'
 import type { CertifiedRun, Engine } from './analysis/engine'
 import { db, type Band, type ExplanationRow, type Game, type Puzzle } from './db'
-import { CERT, dedupeKey, nullMoveFen, packetHash, PROMPT_VERSION, REPORT_SCHEMA, type EngineReport, type Packet, type PuzzleKind } from './server/packet'
+import { buildPacket, CERT, dedupeKey, membershipOf, nullMoveFen, packetHash, PROMPT_VERSION, REPORT_SCHEMA, solvingRefOf, type EngineReport, type Packet, type PuzzleKind } from './server/packet'
 import { EXPLAIN_VERSION } from './server/explainVersion'
+import { templateFloor } from './server/floor'
 import { gameState } from './server/gamestate'
-import { lineEvalCp } from './server/consistency'
+import { lineEvalCp, reconcileWithLine } from './server/consistency'
+import { canNarrate } from './server/narrate'
 import type { Slot } from './server/render'
 import { sha256Hex, solve } from './server/sha256'
 
@@ -234,25 +236,59 @@ async function explainSlim(p: Puzzle, band: Band, tried: string | undefined, sol
   }
 }
 
-export async function explain(p: Puzzle, engines: Engine[], ctx: ExplainContext, tried?: string, progress?: Progress, solved?: string): Promise<ExplainResult> {
+export async function explain(
+  p: Puzzle,
+  engines: Engine[],
+  ctx: ExplainContext,
+  tried?: string,
+  progress?: Progress,
+  solved?: string,
+  onFloor?: (r: ExplainResult) => void,
+): Promise<ExplainResult> {
   const id = rowId(p.id, tried, solved)
   const saved = await db.explanations.get(id)
   if (isCurrent(saved, ctx.band)) return { slots: saved.slots, packet: saved.packet, floor: saved.floor }
   const recent = await recentHabits()
 
-  // Slim first: no engine work when the packet is already stored
-  const slim = await explainSlim(p, ctx.band, tried, solved)
-  if (slim) return storeRow(id, p, ctx, tried, slim)
+  // Slim first only when no local runs are cached and no tried move is set
+  // (v2 always 404s on tried, and local runs give an instant floor immediately)
+  const savedCert = await db.certs.get(p.id)
+  const hasCert = savedCert?.version === CERT_RUN_VERSION
+  if (tried === undefined && !hasCert) {
+    const slim = await explainSlim(p, ctx.band, tried, solved)
+    if (slim) return storeRow(id, p, ctx, tried, slim)
+  }
 
-  // Fail closed to the certify-and-POST path on a packet-miss or any failure
-  if (!engines.length) throw new Error("Failed to explain: Stockfish isn't loaded yet.")
+  // Certify locally, emit the deterministic floor immediately, then ask the Worker if eligible
+  if (!engines.length && !(hasCert && !tried)) throw new Error("Failed to explain: Stockfish isn't loaded yet.")
   const report = await certifyReport(p, engines, ctx, tried, recent, progress)
-  void uploadPacket(report)
+  const built = buildPacket(report)
+  let floorResult: ExplainResult | undefined
+  if (built.ok) {
+    const pkt = ctx.lineCp !== undefined ? reconcileWithLine(built.packet, ctx.lineCp) : built.packet
+    pkt.meta.packetHash = await packetHash({ fen: report.fen, solution: report.solution, band: report.band })
+    const frame = { membership: membershipOf(solved, pkt), solvingRef: solvingRefOf(solved, pkt) }
+    const floorSlots = templateFloor(pkt, frame)
+    floorResult = { slots: floorSlots, packet: pkt, floor: true }
+    onFloor?.(floorResult)
+    if (!canNarrate(pkt)) {
+      return storeRow(id, p, ctx, tried, { slots: floorSlots, packet: pkt, source: 'floor', version: EXPLAIN_VERSION })
+    }
+  }
+
   const body = JSON.stringify({ ...report, ...(solved ? { solved } : {}) })
-  const res = await send('/api/explain', body)
-  const data = (await res.json().catch(() => ({}))) as ExplainResponse
-  if (!res.ok || !data.slots || !data.packet) throw new Error(data.error ?? `Failed to explain: the server returned HTTP ${res.status}${res.ok ? ' with no explanation' : ''}.`)
-  return storeRow(id, p, ctx, tried, data)
+  try {
+    const res = await send('/api/explain', body)
+    const data = (await res.json().catch(() => ({}))) as ExplainResponse
+    if (!res.ok || !data.slots || !data.packet) {
+      if (floorResult) return floorResult
+      throw new Error(data.error ?? `Failed to explain: the server returned HTTP ${res.status}${res.ok ? ' with no explanation' : ''}.`)
+    }
+    return storeRow(id, p, ctx, tried, data)
+  } catch (e) {
+    if (floorResult) return floorResult
+    throw e
+  }
 }
 
 async function storeRow(id: string, p: Puzzle, ctx: ExplainContext, tried: string | undefined, data: ExplainResponse): Promise<ExplainResult> {
