@@ -2,28 +2,32 @@ import type { VNode } from 'snabbdom'
 import type { Ctrl, ReviewRow } from '../ctrl'
 import type { OpeningRow } from '../metrics'
 import { el } from '../el'
-import { button, card, dateLabel, empty, judgColor, judgMark, label, listRow, loadingBlock, plural, resultChip, rowList } from './ui'
+import { btnClass, button, card, dateLabel, empty, judgColor, judgMark, label, listRow, loadingBlock, plural, resultChip, rowList } from './ui'
 import { timeProfileCard } from './time'
-import { chesscomField } from './welcome'
 
-// The analyzed games with sync and the accounts above them, and below them
-// the stats that describe them
+// The analyzed games with sync above them, and below them the stats that
+// describe them
 export function gamesView(ctrl: Ctrl): VNode {
   const rows = ctrl.reviewList
+  const shown = rows?.slice(0, ctrl.gamesLimit)
+  const left = rows ? rows.length - ctrl.gamesLimit : 0
   return el('div', 'mx-auto max-w-2xl space-y-3', [
-    el('h1', 'font-display text-2xl', 'Games'),
+    el('h1', 'font-display text-2xl tracking-tight', 'Games'),
     syncCard(ctrl),
     !rows
       ? loadingBlock('h-96')
       : !rows.length
-        ? empty(ctrl.syncing ? 'Analyzing games…' : 'No analyzed games yet.')
-        : rowList(rows.map(row), 'overflow-hidden rounded-xl bg-surface'),
+        ? empty(ctrl.syncing ? 'Analyzing games...' : 'No analyzed games yet.')
+        : el('div', 'space-y-2', [
+            rowList(shown!.map(row), 'overflow-hidden rounded-lg border border-line bg-surface'),
+            left > 0
+              ? el('div', 'grid', [button(`Show more (${left} remaining)`, () => ctrl.moreGames(), 'plain')])
+              : null,
+          ]),
     rows?.length ? timeProfileCard(ctrl) : null,
     ctrl.openingRows.length ? openingsCard(ctrl.openingRows) : null,
   ])
 }
-
-const fact = (name: string, value: string | VNode) => el('div', [el('p', 'text-xs text-dim', name), el('p', 'font-medium tabular-nums', [value])])
 
 function syncCard(ctrl: Ctrl): VNode {
   const { games, analyzed, puzzles } = ctrl.counts
@@ -31,30 +35,35 @@ function syncCard(ctrl: Ctrl): VNode {
   const band = ctrl.profile?.band
   return card(
     [
-      el('div', 'flex flex-wrap items-center gap-x-6 gap-y-3', [
-        fact('Games', String(games)),
-        fact('Analyzed', String(analyzed)),
-        fact('Puzzles', String(puzzles)),
-        // The link's own box is a line of text, so ::after widens what a finger can hit to 46px
-        band ? fact('Level', el('a', "relative underline decoration-dotted underline-offset-2 after:absolute after:-inset-x-2 after:-inset-y-3 after:content-['']", { attrs: { href: '#/settings', title: 'What counts' } }, band)) : null,
-        el('div', 'ml-auto flex gap-2', [
-          ctrl.syncing ? button('Stop', () => ctrl.stopSync(), 'quiet') : null,
-          button(ctrl.syncing ? 'Syncing…' : 'Sync', () => ctrl.sync(), 'plain', ctrl.syncing),
+      el('div', 'flex flex-wrap items-center gap-x-3 gap-y-2', [
+        el('p', 'text-sm tabular-nums text-dim', [
+          `${plural(games, 'game')} · ${analyzed} analyzed`,
+          puzzles ? ` · ${plural(puzzles, 'puzzle')}` : '',
+          band ? ' · ' : '',
+          band
+            ? el('a', 'text-fg underline decoration-dotted underline-offset-2', { attrs: { href: '#/settings' } }, band)
+            : null,
+        ]),
+        el('div', 'ml-auto flex items-center gap-2', [
+          ctrl.signedOut ? el('a', btnClass('plain', 'sm'), { attrs: { href: '#/settings' } }, 'Connect account') : null,
+          ctrl.syncing ? el('button', btnClass('quiet', 'sm'), { attrs: { type: 'button' }, on: { click: () => ctrl.stopSync() } }, 'Stop') : null,
+          el(
+            'button',
+            btnClass('plain', 'sm'),
+            { attrs: { type: 'button', disabled: ctrl.syncing }, on: { click: () => ctrl.sync() } },
+            ctrl.syncing ? 'Syncing...' : 'Sync',
+          ),
         ]),
       ]),
       prog && prog.total
         ? el('div', 'flex items-center gap-3', [
             el('div', 'h-2 flex-1 rounded bg-raised', [el('div', 'h-2 rounded bg-accent', { style: { width: `${(100 * prog.done) / prog.total}%` } })]),
-            el('p', 'text-xs tabular-nums text-dim', { attrs: { title: 'Games analyzed this run' } }, `${prog.done}/${prog.total}`),
+            el('p', 'text-xs tabular-nums text-dim', `${prog.done}/${prog.total}`),
           ])
         : null,
       ctrl.status ? el('p', 'text-sm', { class: { 'text-bad': !!ctrl.error } }, ctrl.status) : null,
       // The first puzzles are ready long before the last game is analyzed
       ctrl.syncing && puzzles ? el('div', 'grid', [button(`Train on ${puzzles === 1 ? 'the first puzzle' : `the first ${puzzles} puzzles`}`, () => ctrl.go('train'))]) : null,
-      el('div', 'space-y-3 border-t border-raised pt-3', [
-        ctrl.auth ? el('p', 'text-sm', [el('span', 'text-dim', 'Lichess '), ctrl.auth.username]) : el('div', 'grid sm:flex', [button('Sign in with Lichess', () => ctrl.signIn(), ctrl.profile?.chesscomUser ? 'plain' : 'primary')]),
-        chesscomField(ctrl, ctrl.profile?.chesscomUser ? 'Save' : 'Add'),
-      ]),
     ],
     'space-y-3',
   )
@@ -97,7 +106,7 @@ function openingsCard(rows: OpeningRow[]): VNode {
         el(
           'tbody',
           rows.map(r =>
-            el('tr', 'border-t border-raised', [
+            el('tr', 'border-t border-line', [
               el('td', 'max-w-[12rem] truncate px-1 py-2', r.family),
               el('td', 'px-1 py-2 text-right tabular-nums', String(r.games)),
               el('td', 'px-1 py-2 text-right tabular-nums', `${r.win} / ${r.draw} / ${r.loss}`),

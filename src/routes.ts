@@ -9,8 +9,6 @@ export type Screen =
   | 'settings'
   | 'precision'
   | 'openings'
-  | 'conversion'
-  | 'defense'
   | 'drill'
   | 'practice'
   | 'opening'
@@ -20,18 +18,21 @@ export type Screen =
   | 'game'
   | 'replay'
 
-const PAGES: Screen[] = ['train', 'play', 'games', 'settings', 'precision', 'openings', 'conversion', 'defense']
+const PAGES: Screen[] = ['train', 'play', 'games', 'settings', 'openings', 'practice']
 
 // Pages that were renamed or merged, so old bookmarks still land. Today is
 // Train with the day's overview kept open (#/train/day); the tiles that
 // were on Train are the More menu.
-const MOVED = { review: 'games', drills: 'train', today: 'train/day' } as const
+const MOVED = { review: 'games', drills: 'train', today: 'train/day', conversion: 'practice', defense: 'practice' } as const
 
 export type Moved = keyof typeof MOVED
 
 export const movedTo = (name: string): string | undefined => (Object.hasOwn(MOVED, name) ? MOVED[name as Moved] : undefined)
 
-export const pageOf = (name: string): Screen => (PAGES.includes(name as Screen) ? (name as Screen) : 'train')
+export const pageOf = (name: string, dev = import.meta.env.DEV): Screen => {
+  if (dev && name === 'precision') return 'precision'
+  return PAGES.includes(name as Screen) ? (name as Screen) : 'train'
+}
 
 export type Tab = 'train' | 'openings' | 'more'
 

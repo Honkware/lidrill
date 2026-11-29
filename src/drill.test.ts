@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { db, type Puzzle } from './db'
 import { Drill, runProgress, SessionReview, type Outcome } from './drill'
 import { CERT_RUN_VERSION } from './explain'
+import { whileExplaining } from './pipeline'
 import { ORANGE } from './puzzles/whyShapes'
 import type { EngineReport } from './server/packet'
 
@@ -323,5 +324,266 @@ describe('runProgress', () => {
 
   it('points at an earlier puzzle while it is looked at again', () => {
     expect(runProgress(3, 4, false, 0)).toEqual({ at: 1, total: 8 })
+  })
+})
+
+describe('Drill post-solve analysis tree and Ceval', () => {
+  const mockEngine = () => {
+    const calls: { fen: string; stopped: boolean; emit?: (lines: { eval: { cp: number }; pv: string[]; depth: number; multipv: number }[], depth: number) => void }[] = []
+    const engine = {
+      stream(fen: string, _opts: unknown, onUpdate: (lines: { eval: { cp: number }; pv: string[]; depth: number; multipv: number }[], depth: number) => void) {
+        const entry = { fen, stopped: false, emit: onUpdate }
+        calls.push(entry)
+        return { stop: () => { entry.stopped = true } }
+      },
+    }
+    return { engine: engine as unknown as NonNullable<ConstructorParameters<typeof Drill>[2]>['engine'], calls }
+  }
+
+  it('branches non-destructively in view mode and supports goPath and playLine', async () => {
+    const d = drill()
+    await flush()
+    d.viewSolution()
+    await flush()
+    // Mainline at root is Bxf7+ Ke7 Nd5#
+    expect(d.root.children[0].id).toBe('c4f7')
+    // Play a side variation from startPath without truncating mainline
+    d.go(d.start)
+    expect(d.move('e1', 'd1')).toBe(true)
+    expect(d.path).toEqual(['e1d1'])
+    expect(d.root.children.map(c => c.id)).toEqual(['c4f7', 'e1d1'])
+
+    // Jump back to start and play a multi-move PV line
+    d.goPath(d.startPath)
+    d.playLine(['e1d1', 'd6e5'])
+    expect(d.path).toEqual(['e1d1', 'd6e5'])
+    expect(d.root.children[0].id).toBe('c4f7')
+  })
+
+  it('starts Ceval only in view mode, respects Why?/preview arrow priority, and stops on destroy', async () => {
+    localStorage.setItem('lidrill.ceval', '1')
+    const { engine, calls } = mockEngine()
+    const drawn: unknown[] = []
+    const cg = { set: () => {}, setAutoShapes: (s: unknown) => drawn.push(s), selectSquare: () => {}, destroy: () => {} }
+    const d = new Drill(legal, () => {}, { record: false, engine, arrows: [{ orig: 'c4', dest: 'f7', brush: 'green' }] })
+    d.useBoard(cg as unknown as Parameters<Drill['useBoard']>[0])
+    await flush()
+    expect(calls).toHaveLength(0)
+
+    d.viewSolution()
+    await flush()
+    expect(calls).toHaveLength(1)
+    // Emit engine best move on start position
+    calls[0].emit!([{ eval: { cp: 500 }, pv: ['c4f7'], depth: 12, multipv: 1 }], 12)
+    // At startPath after shown solution, Why? arrows take priority over ceval paleBlue
+    expect(d.shapes).toEqual([{ orig: 'c4', dest: 'f7', brush: 'green' }])
+
+    // Stepping off startPath shows ceval paleBlue arrow
+    d.go(1)
+    expect(calls).toHaveLength(2)
+    calls[1].emit!([{ eval: { cp: -500 }, pv: ['e8e7'], depth: 12, multipv: 1 }], 12)
+    expect(d.shapes).toEqual([{ orig: 'e8', dest: 'e7', brush: 'paleBlue' }])
+
+    // Previewing owns shapes exclusively even when ceval emits
+    const beforePreviewCount = drawn.length
+    d.preview({ to: 'f7', fen: legal.fen })
+    expect(drawn.length).toBe(beforePreviewCount + 1)
+    calls[1].emit!([{ eval: { cp: -520 }, pv: ['e8e7'], depth: 14, multipv: 1 }], 14)
+    expect(drawn.length).toBe(beforePreviewCount + 1)
+
+    d.destroy()
+    expect(calls.every(c => c.stopped)).toBe(true)
+  })
+
+  it('does not paint stale shapes onto unowned shared cg when destroyed during in-flight explain()', async () => {
+    let resolveFetch: ((res: Response) => void) | undefined
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(r => (resolveFetch = r))))
+    try {
+      const drawn: unknown[] = []
+      const cg = { set: () => {}, setAutoShapes: (s: unknown) => drawn.push(s), selectSquare: () => {}, destroy: () => {} }
+      const d = new Drill(legal, () => {}, { record: false, certEngines: [] })
+      d.useBoard(cg as unknown as Parameters<Drill['useBoard']>[0], false)
+      await flush()
+      d.viewSolution()
+      await flush()
+      d.toggleWhy() // starts async explain()
+      await vi.waitFor(() => expect(resolveFetch).toBeDefined())
+
+      // Replay.continue() destroys the drill and clears the shared board's shapes
+      d.destroy()
+      const countAfterDestroy = drawn.length
+
+      resolveFetch!(new Response('{}', { status: 500 }))
+      await flush()
+      expect(drawn.length).toBe(countAfterDestroy)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('pauseCeval and resumeCeval preserve onExplaining pause/resume and keep paused drills quiet', async () => {
+    localStorage.setItem('lidrill.ceval', '1')
+    const { engine, calls } = mockEngine()
+    const d1 = new Drill(legal, () => {}, { record: false, engine })
+    const d2 = new Drill(legal, () => {}, { record: false, engine })
+    await flush()
+    d1.viewSolution()
+    d2.viewSolution()
+    await flush()
+
+    // Pause d1 (switched away in SessionReview); d2 stays active
+    d1.pauseCeval()
+    expect(calls[0].stopped).toBe(true)
+    const callsBeforeExplain = calls.length
+
+    // Explaining pauses active d2 and resumes only d2, NOT background paused d1
+    await whileExplaining(async () => {
+      expect(calls[1].stopped).toBe(true)
+    })
+    expect(calls.length).toBe(callsBeforeExplain + 1)
+
+    // Switch back to d1 and verify onExplaining still pauses and resumes d1
+    d2.pauseCeval()
+    d1.resumeCeval()
+    const resumedCall = calls.at(-1)!
+    expect(resumedCall.stopped).toBe(false)
+    let pausedDuringExplain = false
+    await whileExplaining(async () => {
+      pausedDuringExplain = resumedCall.stopped
+    })
+    expect(pausedDuringExplain).toBe(true)
+    expect(calls.at(-1)!.stopped).toBe(false)
+
+    d1.destroy()
+    d2.destroy()
+  })
+
+  it('mount(el, false) and useBoard(cg, false, false) do not start Ceval', async () => {
+    localStorage.setItem('lidrill.ceval', '1')
+    const { engine, calls } = mockEngine()
+    const d = new Drill(legal, () => {}, { record: false, engine })
+    await flush()
+    d.state = 'view'
+
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    d.mount(host, false)
+    await flush()
+    expect(calls).toHaveLength(0)
+
+    d.destroy()
+    host.remove()
+  })
+})
+
+describe('Drill suspend and remount while playing', () => {
+  const fakeBoard = () => {
+    const state: Record<string, unknown> = {}
+    const cg = { set: (c: Record<string, unknown>) => Object.assign(state, c), setAutoShapes: () => {}, selectSquare: () => {}, destroy: () => {} }
+    return { cg: cg as unknown as Parameters<Drill['useBoard']>[0], state }
+  }
+
+  it('preserves mid-puzzle progress (step 2, cursor 2) across suspend and remount', async () => {
+    const d = drill()
+    d.useBoard(fakeBoard().cg, true)
+    await flush()
+    expect(d.move('c4', 'f7')).toBe(true)
+    await flush() // opponent plays Ke7
+    expect([d.step, d.cursor, d.atTip, d.yourTurn]).toEqual([2, 2, true, true])
+
+    d.suspend()
+    d.useBoard(fakeBoard().cg, true)
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect([d.state, d.step, d.cursor, d.atTip, d.yourTurn]).toEqual(['playing', 2, 2, true, true])
+    expect(d.move('c3', 'd5')).toBe(true)
+    await flush()
+    await vi.waitFor(() => expect(outcomes).toEqual(['clean']))
+  })
+
+  it('clears reverting flag on suspend so a remounted drill accepts moves after a miss', async () => {
+    const d = drill()
+    d.useBoard(fakeBoard().cg, true)
+    await flush()
+    expect(d.move('e1', 'd1')).toBe(true)
+    expect(d.feedback).toBe('fail')
+    expect(d.move('c4', 'f7')).toBe(false)
+
+    // Suspend before the 300ms revert timer fires
+    d.suspend()
+    const b2 = fakeBoard()
+    d.useBoard(b2.cg, true)
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect([d.state, d.cursor, d.yourTurn]).toEqual(['playing', 0, true])
+    expect(d.move('c4', 'f7')).toBe(true)
+    await flush()
+    expect(d.move('c3', 'd5')).toBe(true)
+    await flush()
+    await vi.waitFor(() => expect(outcomes).toEqual(['missed']))
+  })
+
+  it('reschedules pending opponent reply when suspended at step 1 and remounted', async () => {
+    const d = drill()
+    d.useBoard(fakeBoard().cg, true)
+    await flush()
+    expect(d.move('c4', 'f7')).toBe(true)
+    expect([d.step, d.cursor, d.yourTurn]).toEqual([1, 1, false])
+
+    // Suspend before the 350ms opponent reply timer fires
+    d.suspend()
+    d.useBoard(fakeBoard().cg, true)
+    await flush()
+
+    expect([d.state, d.step, d.cursor, d.yourTurn]).toEqual(['playing', 2, 2, true])
+    expect(d.move('c3', 'd5')).toBe(true)
+    await flush()
+    await vi.waitFor(() => expect(outcomes).toEqual(['clean']))
+  })
+
+  it('replays intro cleanly if suspended before the intro timer fires', async () => {
+    const withIntro: Puzzle = {
+      ...legal,
+      id: 'p:intro',
+      before: 'rn1qkbnr/ppp2pp1/3p3p/4N3/2B1P3/2N5/PPPP1PPP/R1B1K2R b KQkq - 0 5',
+      lastMove: 'c8d1',
+    }
+    const d = new Drill(withIntro, () => {}, { record: false })
+    d.useBoard(fakeBoard().cg, true)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(d.cursor).toBe(0)
+
+    // Suspend before 500ms intro timer fires
+    d.suspend()
+    d.useBoard(fakeBoard().cg, true)
+    await flush()
+
+    expect([d.cursor, d.start, d.yourTurn]).toEqual([1, 1, true])
+  })
+
+  it('plays the opponent reply only once if a move is made before loaded resolves', async () => {
+    const d = drill()
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    try {
+      d.mount(host)
+      // Move immediately before loadStored() resolves and useBoard().then() runs
+      expect(d.move('c4', 'f7')).toBe(true)
+      await new Promise(r => setImmediate(r))
+      await vi.advanceTimersByTimeAsync(400)
+
+      expect([d.state, d.step, d.cursor, d.yourTurn]).toEqual(['playing', 2, 2, true])
+      expect(d.path).toEqual(['c4f7', 'e8e7'])
+      expect(d.move('c3', 'd5')).toBe(true)
+      await flush()
+      await vi.waitFor(() => expect(outcomes).toEqual(['clean']))
+      expect(d.state).toBe('view')
+    } finally {
+      d.destroy()
+      host.remove()
+    }
   })
 })

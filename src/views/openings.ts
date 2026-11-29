@@ -9,7 +9,7 @@ import { FIRST_TRY, HELPED, type LinePlay, type NoteRow, type Resolved } from '.
 import { BUILTIN, DEPTH, openingArg, posKey } from '../openings/repertoire'
 import { lineAsk, lineSan, type Mark, type OpeningSession } from '../openings/session'
 import type { SparRun } from '../openings/spar'
-import { board, btnClass, button, card, dots, errorLine, icon, label, listRow, loading, pct, rowList } from './ui'
+import { board, boardScreen, btnClass, button, card, dots, errorLine, icon, label, listRow, loading, pct, rowList } from './ui'
 
 const side = (o: Opening) => (o.color === 'white' ? 'White' : 'Black')
 
@@ -17,8 +17,8 @@ const side = (o: Opening) => (o.color === 'white' ? 'White' : 'Black')
 // of today's suggested amount, or another set of that size once it is used up
 const learnN = (ctrl: Ctrl, r: OpeningStat) => Math.min(r.left ?? 0, ctrl.openingsToday.fresh || NEW_PER_DAY)
 
-const LIMIT_TIP = `${NEW_PER_DAY} new positions a day is the suggested amount, across openings`
-const BUILD_TIP = "Maia's likely replies and Stockfish's check of each recommended move, once per opening"
+const LIMIT_TIP = `${NEW_PER_DAY} new positions a day`
+const BUILD_TIP = 'Building repertoire tree'
 
 const bar = (share: number, building: boolean, tip: string, size = 'h-2 rounded') =>
   el('div', `${size} overflow-hidden bg-raised`, { attrs: { title: tip, role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(share * 100), 'aria-label': tip } }, [
@@ -27,7 +27,7 @@ const bar = (share: number, building: boolean, tip: string, size = 'h-2 rounded'
 
 // #/openings: the next step, one row per chosen opening, and the chooser
 export function openingsPage(ctrl: Ctrl): VNode {
-  return el('div', 'mx-auto max-w-2xl space-y-4', [el('h1', 'font-display text-2xl', 'Openings'), ...body(ctrl)])
+  return el('div', 'mx-auto max-w-2xl space-y-4', [el('h1', 'font-display text-2xl tracking-tight', 'Openings'), ...body(ctrl)])
 }
 
 function body(ctrl: Ctrl): (VNode | null)[] {
@@ -37,7 +37,7 @@ function body(ctrl: Ctrl): (VNode | null)[] {
   if (!ctrl.profile?.openings?.length) return [el('p', 'text-sm text-dim', 'Choose an opening to learn.'), card(picker(ctrl), 'space-y-4')]
   return [
     nextStep(ctrl),
-    rows.length ? el('section', 'rounded-xl bg-surface', [rowList(rows.map(r => openingRow(ctrl, r)))]) : null,
+    rows.length ? el('section', 'overflow-hidden rounded-lg border border-line bg-surface', [rowList(rows.map(r => openingRow(ctrl, r)))]) : null,
     picking ? card(picker(ctrl), 'space-y-4') : null,
     el('div', 'grid sm:flex', [
       picking ? (rows.length ? button('Close', () => ctrl.toggleOpeningPicking(), 'quiet') : null) : button('Add opening', () => ctrl.toggleOpeningPicking(), 'plain'),
@@ -68,14 +68,14 @@ function openingRow(ctrl: Ctrl, r: OpeningStat): VNode {
   const arg = openingArg(r.opening)
   const n = learnN(ctrl, r)
   const building = r.coverage === undefined && !r.error
-  const tip = building ? BUILD_TIP : `Share of your moves against Maia's likely replies at about ${ctrl.openingLevel} you have learned, through move ${DEPTH}`
+  const tip = building ? BUILD_TIP : `Learned vs Maia ~${ctrl.openingLevel} (move ${DEPTH})`
   const share = building ? (r.walked ?? 0) : (r.coverage ?? 0)
   return el('li', 'px-4 py-3 sm:flex sm:items-center sm:gap-4 sm:px-5 sm:py-4', [
     el('div', 'min-w-0 flex-1 space-y-2', [
       el('div', 'flex items-baseline gap-2', [
         el('p', 'min-w-0 flex-1 truncate font-medium', r.opening.name),
         el('span', 'text-xs text-dim', side(r.opening)),
-        el('span', 'w-10 text-right text-sm tabular-nums', { attrs: { title: tip }, class: { 'text-dim': building } }, r.error ? '–' : pct(share)),
+        el('span', 'w-10 text-right text-sm tabular-nums', { attrs: { title: tip }, class: { 'text-dim': building } }, r.error ? '-' : pct(share)),
       ]),
       bar(share, building, tip),
       r.error ? errorLine(r.error, 'text-xs') : null,
@@ -109,8 +109,19 @@ function picker(ctrl: Ctrl): VNode[] {
             const on = chosen.some(c => same(c, o))
             return el(
               'button',
-              'min-h-9 rounded-md px-3 text-sm',
-              { attrs: { type: 'button', 'aria-pressed': String(on) }, class: { 'bg-accent': on, 'text-bg': on, 'bg-raised': !on }, on: { click: () => ctrl.toggleOpening(o) } },
+              'min-h-9 rounded-md px-3 text-sm transition-colors',
+              {
+                attrs: { type: 'button', 'aria-pressed': String(on) },
+                class: {
+                  'bg-accent': on,
+                  'text-bg': on,
+                  'border': !on,
+                  'border-line': !on,
+                  'bg-raised': !on,
+                  'hover:bg-hover': !on,
+                },
+                on: { click: () => ctrl.toggleOpening(o) },
+              },
               o.name,
             )
           }),
@@ -123,7 +134,7 @@ function picker(ctrl: Ctrl): VNode[] {
 // asked for on first use)
 function studyPicker(ctrl: Ctrl): VNode {
   const current = ctrl.profile?.repertoireStudy
-  return el('div', 'space-y-2 border-t border-raised pt-4', [
+  return el('div', 'space-y-2 border-t border-line pt-4', [
     label('Lichess study'),
     current ? el('p', 'flex gap-2 text-sm', [el('span', 'min-w-0 flex-1 truncate', current.name), el('span', 'tabular-nums text-dim', `${current.lines.length} lines`)]) : null,
     ctrl.studies
@@ -140,27 +151,15 @@ function studyPicker(ctrl: Ctrl): VNode {
 
 // --- the trainer screens ---
 
-const topBar = (title: string, back: () => void, count?: string) =>
-  el('div', 'flex items-center gap-2 px-2 py-2 sm:px-0', [
-    el('button', btnClass('quiet', 'icon'), { attrs: { 'aria-label': 'Back', type: 'button' }, on: { click: back } }, [icon('back')]),
-    el('h1', 'min-w-0 flex-1 truncate font-display text-lg', title),
-    count ? el('span', 'shrink-0 pr-2 text-sm tabular-nums text-dim', count) : null,
-  ])
-
-// boardScreen's layout with a count at the right of the top bar and, for a
-// set, a thin bar across the top for how much of it is done. The bar sits
-// above the grid so it spans the screen beside the board too, and takes
-// 4px of the room the board leaves for controls these screens don't have.
-// TODO: make the count an option of boardScreen once ui.ts is free to change
 const trainerScreen = (o: { title: string; count?: string; progress?: number; back: () => void; board: VNode; side: VNodeChildren }) =>
-  el('div', [
-    o.progress === undefined ? null : bar(o.progress, false, 'Done in this set', 'h-1'),
-    el('div', 'board-screen', [
-      el('div', '[grid-area:top]', [topBar(o.title, o.back, o.count)]),
-      el('div', '[grid-area:board] short:sticky short:top-0 short:self-start', [o.board]),
-      el('aside', '[grid-area:side] space-y-4 px-4 pb-8 pt-3 wide:px-0 wide:pt-4', o.side),
-    ]),
-  ])
+  boardScreen({
+    title: o.title,
+    back: o.back,
+    action: o.count ? el('span', 'shrink-0 pr-2 text-sm tabular-nums text-dim', o.count) : null,
+    progress: o.progress === undefined ? null : bar(o.progress, false, 'Done in this set', 'h-1'),
+    board: o.board,
+    side: o.side,
+  })
 
 // "Italian Game · White", with the explorer's name for the variation under it
 const names = (opening: string, color: string, variation?: string, tip?: string) =>
@@ -175,10 +174,12 @@ type Tone = 'good' | 'warn' | 'bad' | 'new'
 
 // The result of a move: right with the move, or wrong with the move to play
 const result = (tone: Tone, word: string, san?: string) =>
-  el('div', 'flex items-center gap-2 rounded-xl border-l-4 bg-surface px-4 py-3', { class: { 'border-accent': tone === 'good' || tone === 'new', 'border-warn': tone === 'warn', 'border-bad': tone === 'bad' } }, [
-    tone === 'good' ? el('span', 'text-accent', [icon('check', 20)]) : null,
-    el('p', 'flex-1 font-display text-lg', { class: { 'text-accent': tone === 'good' || tone === 'new', 'text-warn': tone === 'warn', 'text-bad': tone === 'bad' } }, word),
-    san ? el('span', 'text-lg font-medium tabular-nums', san) : null,
+  el('div', 'flex items-center gap-2.5 rounded-lg border border-line bg-surface px-3.5 py-2.5', [
+    tone === 'good'
+      ? el('span', 'shrink-0 text-accent', [icon('check', 16)])
+      : el('span', 'size-2.5 shrink-0 rounded-full', { class: { 'bg-accent': tone === 'new', 'bg-warn': tone === 'warn', 'bg-bad': tone === 'bad' } }),
+    el('p', 'flex-1 font-display text-base tracking-tight', { class: { 'text-accent': tone === 'good' || tone === 'new', 'text-warn': tone === 'warn', 'text-bad': tone === 'bad' } }, word),
+    san ? el('span', 'font-mono text-base font-semibold tabular-nums', san) : null,
   ])
 
 const prompt = (text: string) => el('p', 'text-sm text-dim', text)
@@ -195,7 +196,7 @@ function resolvedBox(r?: Resolved): VNode | null {
 
 // The box for an asked move, the same in Learn's practice and in Review
 function askBox(p: LinePlay): VNode | null {
-  if (p.state === 'judging') return el('p', 'animate-pulse text-sm text-dim', 'Checking…')
+  if (p.state === 'judging') return el('p', 'animate-pulse text-sm text-dim', 'Checking...')
   if (p.state === 'solution') return result('bad', 'Solution', p.answerSan)
   if (p.state === 'your-move' && p.tried) return result('bad', 'Try again', p.tried)
   if (p.asking) return prompt(p.help >= 2 ? 'Play the arrow' : 'Your move')
@@ -218,7 +219,7 @@ const noteList = (rows: NoteRow[]) =>
   rows.length
     ? el(
         'ol',
-        'space-y-1.5 border-l-2 border-raised pl-3 text-sm',
+        'space-y-1.5 border-l-2 border-line-strong pl-3 text-sm',
         rows.map(r => el('li', [el('span', 'font-medium tabular-nums', r.move), r.text ? ` ${r.text}` : null, r.name ? el('span', 'block text-xs text-dim', r.name) : null])),
       )
     : null
@@ -233,7 +234,7 @@ const marksRow = (marks: Mark[], current: number, name: string, streak?: number)
 // The last few moves before a position, for a row
 const tail = (line: string[]) => {
   const parts = lineAsk(line).split(' ')
-  return parts.length > 7 ? `… ${parts.slice(-7).join(' ')}` : parts.join(' ')
+  return parts.length > 7 ? `... ${parts.slice(-7).join(' ')}` : parts.join(' ')
 }
 
 interface Miss {
@@ -246,9 +247,12 @@ interface Miss {
 // missed (each opens again, ungraded), and where to go next
 function summary(ctrl: Ctrl, o: { title: string; big: string; tip?: string; marks: Mark[]; stats: [string, number | string][]; missed: Miss[]; extra?: (VNode | null)[] }): VNode {
   return el('div', 'mx-auto max-w-xl space-y-5 pb-8 wide:pt-4', [
-    topBar(o.title, () => ctrl.back('openings')),
+    el('div', 'flex items-center gap-2 px-2 py-2 sm:px-0', [
+      el('button', btnClass('quiet', 'icon'), { attrs: { 'aria-label': 'Back', type: 'button' }, on: { click: () => ctrl.back('openings') } }, [icon('back')]),
+      el('h1', 'min-w-0 flex-1 truncate font-display text-lg font-bold tracking-tight', o.title),
+    ]),
     el('div', 'space-y-5 px-4 sm:px-0', [
-      el('p', 'text-center font-display text-4xl tabular-nums', { attrs: { title: o.tip ?? '' } }, o.big),
+      el('p', 'text-center font-display text-3xl tracking-tight tabular-nums', { attrs: { title: o.tip ?? '' } }, o.big),
       o.marks.length ? el('div', 'flex justify-center', [dots(o.marks, -1, o.big)]) : null,
       o.stats.length
         ? el(
@@ -405,7 +409,7 @@ export function sparView(ctrl: Ctrl): VNode {
     back: () => ctrl.back('openings'),
     board: board(`spar:${openingArg(r.opening)}:${ctrl.sparRound}`, e => r.mount(e)),
     side: [
-      names(r.opening.name, side(r.opening), undefined, `Against Maia at about ${ctrl.openingLevel}, through move ${DEPTH}`),
+      names(r.opening.name, side(r.opening)),
       moves(r.state === 'your-move' ? lineAsk(r.line) : lineSan(r.line)),
       last ? (last.known ? result('good', 'Repertoire', last.san) : last.answer ? result('bad', 'Missed', last.answer) : result('warn', 'New position', last.san)) : null,
       prompt(r.state === 'thinking' ? 'Maia to move' : 'Your move'),
@@ -424,9 +428,8 @@ function sparDone(ctrl: Ctrl, r: SparRun): VNode {
   return summary(ctrl, {
     title: `Spar: ${r.opening.name}`,
     big: `${known} / ${r.steps.length}`,
-    tip: 'Your moves from your repertoire, up to the first that was not',
     marks: sparMarks(r),
-    stats: [['Stockfish', r.evalText ?? '…']],
+    stats: [['Stockfish', r.evalText ?? '...']],
     missed: miss && r.cards.has(posKey(miss.fen)) ? [{ id: posKey(miss.fen), moves: miss.moves, san: miss.answer! }] : [],
     extra: [r.error ? errorLine(r.error) : null, el('div', 'grid sm:flex', [button('Spar again', () => ctrl.sparAgain(), 'quiet')])],
   })

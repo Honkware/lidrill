@@ -9,12 +9,13 @@ import { moreMenu } from './more'
 import { learnView, openingsPage, openingView, sparView } from './openings'
 import { playView, setupView } from './play'
 import { practiceListView, practiceView } from './practice'
-import { precisionView } from './precision'
 import { replayView } from './replay'
 import { settingsView } from './settings'
 import { todayView } from './today'
-import { btnClass, icon } from './ui'
+import { btnClass, icon, loading } from './ui'
 import { welcomeView } from './welcome'
+
+let precisionScreen: ((ctrl: Ctrl) => VNode) | undefined
 
 const TABS: { tab: Tab; label: string; icon: string }[] = [
   { tab: 'train', label: 'Train', icon: 'train' },
@@ -30,7 +31,7 @@ const BOARD_SCREENS: Screen[] = ['drill', 'replay', 'game', 'practice', 'maia', 
 const signedIn = (ctrl: Ctrl) => !!tabOf(ctrl.screen) && !ctrl.sample
 
 export function view(ctrl: Ctrl): VNode {
-  const full = BOARD_SCREENS.includes(ctrl.screen)
+  const full = BOARD_SCREENS.includes(ctrl.screen) && (ctrl.screen !== 'practice' || !!ctrl.run)
   // The day's puzzles are where the app opens, so that board keeps the tabs
   const home = ctrl.screen === 'drill'
   const tabs = signedIn(ctrl) && (!full || home)
@@ -58,11 +59,8 @@ function screen(ctrl: Ctrl): VNode {
       return gamesView(ctrl)
     case 'train':
       return todayView(ctrl)
-    case 'conversion':
-    case 'defense':
-      return practiceListView(ctrl, ctrl.screen)
     case 'practice':
-      return practiceView(ctrl)
+      return ctrl.run ? practiceView(ctrl) : practiceListView(ctrl)
     case 'play':
       return setupView(ctrl)
     case 'maia':
@@ -70,7 +68,15 @@ function screen(ctrl: Ctrl): VNode {
     case 'settings':
       return settingsView(ctrl)
     case 'precision':
-      return precisionView(ctrl)
+      if (!import.meta.env.DEV) return todayView(ctrl)
+      if (!precisionScreen) {
+        void import('./precision').then(m => {
+          precisionScreen = m.precisionView
+          ctrl.redraw()
+        })
+        return loading()
+      }
+      return precisionScreen(ctrl)
     case 'opening':
       return openingView(ctrl)
     case 'learn':
@@ -85,7 +91,7 @@ function screen(ctrl: Ctrl): VNode {
 // The open menu takes the highlight from the tab of the screen under it
 const tabClass = (ctrl: Ctrl, t: Tab) => {
   const active = (ctrl.moreOpen ? 'more' : tabOf(ctrl.screen)) === t
-  return { 'text-accent': active, 'text-dim': !active }
+  return { 'text-accent': active, 'text-dim': !active, 'hover:text-fg': !active }
 }
 
 const moreAttrs = (ctrl: Ctrl) => ({ type: 'button', 'aria-haspopup': 'true', 'aria-expanded': String(ctrl.moreOpen) })
@@ -95,9 +101,9 @@ const moreAttrs = (ctrl: Ctrl) => ({ type: 'button', 'aria-haspopup': 'true', 'a
 // sideways.
 function header(ctrl: Ctrl, full: boolean): VNode | null {
   const nav = signedIn(ctrl)
-  return el('header', 'pt-safe border-b border-raised', { class: { 'max-sm:hidden': full, 'short:hidden': full } }, [
+  return el('header', 'pt-safe border-b border-line', { class: { 'max-sm:hidden': full, 'short:hidden': full } }, [
     el('div', 'mx-auto flex h-12 max-w-5xl items-center gap-6 px-4 sm:h-14 sm:px-6', [
-      el('a', 'flex h-11 items-center font-display text-xl font-bold', { attrs: { href: nav ? '#/train' : '#' } }, 'lidrill'),
+      el('a', 'flex h-11 items-center font-display text-xl font-bold tracking-tight', { attrs: { href: nav ? '#/train' : '#' } }, 'lidrill'),
       nav
         ? el(
             'nav',
@@ -105,10 +111,10 @@ function header(ctrl: Ctrl, full: boolean): VNode | null {
             TABS.map(t =>
               t.tab === 'more'
                 ? el('div', 'relative', [
-                    el('button', 'flex h-11 items-center text-sm', { attrs: moreAttrs(ctrl), class: tabClass(ctrl, t.tab), on: { click: () => void ctrl.toggleMore() } }, t.label),
-                    ctrl.moreOpen ? el('div', 'absolute left-0 top-full z-40 mt-3 w-72 overflow-hidden rounded-xl bg-surface shadow-lg ring-1 ring-raised', [moreMenu(ctrl)]) : null,
+                    el('button', 'flex h-11 items-center text-sm font-medium transition-colors', { attrs: moreAttrs(ctrl), class: tabClass(ctrl, t.tab), on: { click: () => void ctrl.toggleMore() } }, t.label),
+                    ctrl.moreOpen ? el('div', 'panel-reveal absolute left-0 top-full z-40 mt-3 w-72 overflow-hidden rounded-xl border border-line-strong bg-surface/95 shadow-xl backdrop-blur-md', [moreMenu(ctrl)]) : null,
                   ])
-                : el('a', 'flex h-11 items-center text-sm', { attrs: { href: `#/${t.tab}` }, class: tabClass(ctrl, t.tab) }, t.label),
+                : el('a', 'flex h-11 items-center text-sm font-medium transition-colors', { attrs: { href: `#/${t.tab}` }, class: tabClass(ctrl, t.tab) }, t.label),
             ),
           )
         : null,
@@ -126,10 +132,10 @@ function header(ctrl: Ctrl, full: boolean): VNode | null {
 }
 
 function tabBar(ctrl: Ctrl): VNode {
-  const TAB = 'flex h-14 flex-col items-center justify-center gap-1 text-xs'
+  const TAB = 'flex h-14 flex-col items-center justify-center gap-1 text-xs font-medium transition-colors'
   return el(
     'nav',
-    'pb-safe fixed inset-x-0 bottom-0 z-20 border-t border-raised bg-surface sm:hidden',
+    'pb-safe fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface/95 backdrop-blur-md sm:hidden',
     [
       el(
         'div',
@@ -149,8 +155,8 @@ function tabBar(ctrl: Ctrl): VNode {
 // dimmed page.
 function moreSheet(ctrl: Ctrl): VNode {
   return el('div', [
-    el('div', 'fixed inset-0 z-10 max-sm:bg-black/50', { on: { click: () => ctrl.closeMore() } }),
-    el('div', 'bottom-tabbar fixed inset-x-0 z-30 max-h-[80dvh] overflow-y-auto rounded-t-2xl bg-surface shadow-lg sm:hidden', { attrs: { role: 'dialog', 'aria-label': 'More' } }, [moreMenu(ctrl)]),
+    el('div', 'fixed inset-0 z-10 max-sm:bg-black/50 max-sm:backdrop-blur-[2px]', { on: { click: () => ctrl.closeMore() } }),
+    el('div', 'panel-reveal bottom-tabbar fixed inset-x-0 z-30 max-h-[80dvh] overflow-y-auto rounded-t-2xl border-t border-line-strong bg-surface/95 shadow-xl backdrop-blur-md sm:hidden', { attrs: { role: 'dialog', 'aria-label': 'More' } }, [moreMenu(ctrl)]),
   ])
 }
 
@@ -158,7 +164,7 @@ function notice(ctrl: Ctrl, tabs: boolean): VNode {
   const n = ctrl.notice!
   return el(
     'div',
-    'fixed inset-x-4 z-30 mx-auto flex max-w-md items-center gap-3 rounded-xl bg-raised py-1 pl-4 pr-1 shadow-lg',
+    'panel-reveal fixed inset-x-4 z-30 mx-auto flex max-w-md items-center gap-3 rounded-xl border border-line-strong bg-raised/95 py-1 pl-4 pr-1 shadow-xl backdrop-blur-md',
     { attrs: { role: 'status' }, class: { 'bottom-notice-tabs': tabs, 'bottom-notice': !tabs } },
     [
       el('p', 'flex-1 py-2 text-sm', n.text),

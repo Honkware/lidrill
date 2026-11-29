@@ -11,12 +11,12 @@ export function todayView(ctrl: Ctrl): VNode {
   const d = ctrl.due
   const n = ctrl.nextUp
   if (!d || !n) return skeleton()
-  return el('div', 'mx-auto max-w-2xl space-y-4', [
+  return el('div', 'mx-auto max-w-2xl space-y-3', [
     bandNote(ctrl),
     nextCard(ctrl, n),
     dayBar(d),
     streakLine(ctrl),
-    rows(ctrl, d),
+    rows(ctrl, n),
     ctrl.error ? errorLine(ctrl.error) : null,
   ])
 }
@@ -26,7 +26,7 @@ function skeleton(): VNode {
   return el('div', 'mx-auto max-w-2xl space-y-4', [loadingBlock('h-40'), loadingBlock('h-6'), loadingBlock('h-40')])
 }
 
-// The single home of the band rule: Settings → "What counts". Other
+// The single home of the band rule: Settings -> "What counts". Other
 // surfaces link here instead of restating the definition.
 export function whatCountsLink(): VNode {
   return el('a', 'underline decoration-dotted underline-offset-2', { attrs: { href: '#/settings' } }, 'What counts?')
@@ -35,11 +35,11 @@ export function whatCountsLink(): VNode {
 function nextCard(ctrl: Ctrl, n: Next): VNode {
   return card(
     [
-      el('p', 'text-center font-display text-3xl', [n.label, n.count ? el('span', 'tabular-nums', ` ${n.count}`) : null]),
-      n.go === 'play' ? el('p', 'mt-1 text-center text-sm tabular-nums text-dim', { attrs: { title: 'Approximate Lichess blitz rating' } }, `about ${ctrl.maiaLevel}`) : null,
-      el('div', 'mt-5 grid', [button('Start', () => void ctrl.goNext())]),
+      el('p', 'text-center font-display text-2xl tracking-tight', [n.label, n.count ? el('span', 'tabular-nums', ` ${n.count}`) : null]),
+      n.go === 'play' ? el('p', 'mt-1 text-center text-sm tabular-nums text-dim', `about ${ctrl.maiaLevel}`) : null,
+      el('div', 'mt-4 grid', [button('Start', () => void ctrl.goNext())]),
     ],
-    'py-6 sm:py-8',
+    'p-4',
   )
 }
 
@@ -72,9 +72,9 @@ function streakLine(ctrl: Ctrl): VNode | null {
   if (!t) return null
   const { streak, weeks } = t
   const best = Math.max(streak.best, streak.current)
-  return el('div', 'flex items-center justify-between gap-4 px-1', [
+  return el('div', 'flex items-center justify-between gap-4 rounded-lg border border-line bg-surface px-4 py-3', [
     el('p', 'text-sm', { attrs: { title: `Best ${best}` } }, [
-      el('span', 'font-display text-2xl tabular-nums', String(streak.current)),
+      el('span', 'font-display text-2xl tracking-tight tabular-nums', String(streak.current)),
       ` clean ${streak.current === 1 ? 'game' : 'games'}`,
     ]),
     weeks.some(w => w.games) ? weekBars(weeks) : null,
@@ -82,22 +82,18 @@ function streakLine(ctrl: Ctrl): VNode | null {
 }
 
 const row = (href: string, name: string, value: string) =>
-  listRow(href, [el('span', 'min-w-0 flex-1 truncate font-medium', name), el('span', 'shrink-0 text-sm tabular-nums text-dim', value), icon('next', 16)])
+  listRow(href, [el('span', 'min-w-0 flex-1 truncate font-medium', name), el('span', 'shrink-0 text-sm tabular-nums text-dim', value), el('span', 'text-dim', [icon('next', 16)])])
 
-function rows(ctrl: Ctrl, d: DueNow): VNode {
-  const l = d.latest
-  return rowList(
-    [
-      row('#/openings', 'Openings', `${d.reviews} due · ${d.fresh} new`),
-      l ? row(`#/replay/${encodeURIComponent(l.game.id)}`, 'Turning points', `${l.game.opponent ? `vs ${l.game.opponent} · ` : ''}${l.stops}`) : null,
-      row('#/play', 'Play Maia', `about ${ctrl.maiaLevel}`),
-    ].filter(r => r !== null),
-    'overflow-hidden rounded-xl bg-surface',
-  )
+function rows(ctrl: Ctrl, n: Next): VNode | null {
+  const items = [
+    n.go !== 'play' ? row('#/play', 'Play Maia', `about ${ctrl.maiaLevel}`) : null,
+  ].filter(r => r !== null)
+  if (!items.length) return null
+  return rowList(items, 'overflow-hidden rounded-lg border border-line bg-surface')
 }
 
 // One quiet note after a band change: no accent border, expires after
-// three days, dismissible. The rule itself lives in Settings → "What counts".
+// three days, dismissible. The rule itself lives in Settings -> "What counts".
 function bandNote(ctrl: Ctrl): VNode | null {
   const hist = ctrl.profile?.bandHistory ?? []
   const last = hist.at(-1)
@@ -106,7 +102,7 @@ function bandNote(ctrl: Ctrl): VNode | null {
   if (localStorage.getItem(seenKey)) return null
   const order = ['beginner', 'club', 'advanced']
   const up = order.indexOf(last.band) > order.indexOf(hist.at(-2)!.band)
-  const extra = up && last.band === 'club' ? ' Defense drills unlocked.' : ''
+  const extra = up && last.band === 'club' ? ' Holding practice unlocked.' : ''
   return card([
     el('div', 'flex items-start justify-between gap-3', [
       el('p', 'text-sm', [`Level changed to ${last.band}.${extra} `, whatCountsLink()]),
@@ -114,7 +110,7 @@ function bandNote(ctrl: Ctrl): VNode | null {
         'button',
         btnClass('quiet', 'icon'),
         { attrs: { type: 'button', 'aria-label': 'Dismiss' }, on: { click: () => { localStorage.setItem(seenKey, '1'); ctrl.redraw() } } },
-        '✕',
+        [icon('close', 16)],
       ),
     ]),
   ])

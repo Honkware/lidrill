@@ -45,7 +45,7 @@ describe('game accuracy, lila vectors', () => {
 
   it('gives 20 perfect moves 100', () => near(compute(repeat(20, [15])), [100, 1], [100, 1]))
 
-  it('halves a side’s figure for one blunder after 20 perfect moves', () => {
+  it("halves a side's figure for one blunder after 20 perfect moves", () => {
     near(compute([...repeat(20, [15]), -900]), [50, 5], [100, 1])
     near(compute([...repeat(21, [15]), 900]), [100, 1], [50, 5])
   })
@@ -57,7 +57,7 @@ describe('game accuracy, lila vectors', () => {
     near(compute(repeat(50, [-435, 15])), [20, 8], [20, 8])
   })
 
-  it('reads the first move as black’s when black starts', () => {
+  it("reads the first move as black's when black starts", () => {
     expect(compute([], 'black')).toBeUndefined()
     expect(compute([15], 'black')).toBeUndefined()
     near(compute([15, 15], 'black'), [100, 1], [100, 1])
@@ -71,7 +71,7 @@ describe('accuracy of a stored game', () => {
   const moves = (cps: (number | undefined)[]) => cps.map(cp => ({ san: '', uci: '', eval: cp === undefined ? undefined : { cp } }))
   const line = repeat(6, [-50, 15])
 
-  it('starts a fully analysed game from lila’s 15 cp', () => {
+  it("starts a fully analysed game from lila's 15 cp", () => {
     expect(accuracy(moves(line))).toEqual(compute(line))
   })
 

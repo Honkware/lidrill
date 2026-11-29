@@ -9,7 +9,7 @@ export const chesscomField = (ctrl: Ctrl, label: string) =>
     'flex gap-2',
     { on: { submit: e => (e.preventDefault(), ctrl.setChesscom((document.getElementById('cc-user') as HTMLInputElement).value)) } },
     [
-      el('input', 'min-h-11 min-w-0 flex-1 rounded-lg bg-raised px-3', {
+      el('input', 'min-h-11 min-w-0 flex-1 rounded-lg border border-line bg-raised px-3 transition-colors focus:border-accent', {
         attrs: { id: 'cc-user', value: ctrl.profile?.chesscomUser ?? '', placeholder: 'Chess.com username', autocomplete: 'off', autocapitalize: 'none', spellcheck: false },
       }),
       el('button', btnClass('plain'), { attrs: { type: 'submit' } }, label),
@@ -23,7 +23,7 @@ export const syncCodeField = (ctrl: Ctrl) =>
       'flex gap-2',
       { on: { submit: e => (e.preventDefault(), void ctrl.joinSyncCode((document.getElementById('sync-code') as HTMLInputElement).value)) } },
       [
-        el('input', 'min-h-11 min-w-0 flex-1 rounded-lg bg-raised px-3 font-mono text-sm', {
+        el('input', 'min-h-11 min-w-0 flex-1 rounded-lg border border-line bg-raised px-3 font-mono text-sm transition-colors focus:border-accent', {
           attrs: { id: 'sync-code', placeholder: 'Sync code', 'aria-label': 'Sync code from your other device', autocomplete: 'off', autocapitalize: 'none', spellcheck: false },
         }),
         el('button', btnClass('plain'), { attrs: { type: 'submit' } }, 'Use code'),
@@ -38,16 +38,27 @@ const signIn = (ctrl: Ctrl): (VNode | null)[] => [
   el('div', 'grid', [button('Sign in with Lichess', () => ctrl.signIn())]),
   ctrl.status ? errorLine(ctrl.status) : null,
   el('p', 'text-sm text-dim', 'Your games and puzzles stay in this browser.'),
-  el('details', 'text-sm', [
-    el('summary', 'cursor-pointer py-2 text-dim', 'Chess.com only'),
-    el('div', 'mt-2', [chesscomField(ctrl, 'Import')]),
+  el('div', 'flex flex-wrap gap-2', [
+    el(
+      'button',
+      btnClass('quiet', 'sm'),
+      { attrs: { type: 'button', 'aria-expanded': String(ctrl.welcomeMode === 'chesscom') }, on: { click: () => ctrl.setWelcomeMode('chesscom') } },
+      'Chess.com only',
+    ),
+    el(
+      'button',
+      btnClass('quiet', 'sm'),
+      { attrs: { type: 'button', 'aria-expanded': String(ctrl.welcomeMode === 'sync') }, on: { click: () => ctrl.setWelcomeMode('sync') } },
+      'I have a sync code',
+    ),
   ]),
-  el('details', 'text-sm', [el('summary', 'cursor-pointer py-2 text-dim', 'I have a sync code'), el('div', 'mt-2', [syncCodeField(ctrl)])]),
+  ctrl.welcomeMode === 'chesscom' ? el('div', 'panel-reveal', [chesscomField(ctrl, 'Import')]) : null,
+  ctrl.welcomeMode === 'sync' ? el('div', 'panel-reveal', [syncCodeField(ctrl)]) : null,
 ]
 
 export function welcomeView(ctrl: Ctrl): VNode {
-  return el('section', 'mx-auto max-w-md space-y-5 pt-6 sm:pt-12', [el('h1', 'font-display text-3xl', 'Puzzles from your own mistakes'), ...signIn(ctrl)])
+  return el('section', 'mx-auto max-w-md space-y-5 pt-6 sm:pt-12', [el('h1', 'font-display text-3xl tracking-tight', 'Puzzles from your own mistakes'), ...signIn(ctrl)])
 }
 
 // The same sign-in beside the sample puzzles
-export const ownGamesCard = (ctrl: Ctrl): VNode => card([el('h2', 'font-display text-xl', 'Train on your own games'), ...signIn(ctrl)], 'space-y-3')
+export const ownGamesCard = (ctrl: Ctrl): VNode => card([el('h2', 'font-display text-xl tracking-tight', 'Train on your own games'), ...signIn(ctrl)], 'space-y-3')

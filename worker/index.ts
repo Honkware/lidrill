@@ -87,21 +87,21 @@ async function packet(request: Request, env: Env): Promise<Response> {
   try {
     raw = JSON.parse(g.body)
   } catch {
-    return json({ error: 'That isn’t a puzzle report.' }, 400)
+    return json({ error: "That isn't a puzzle report." }, 400)
   }
   // The tier says which device ran the certification. Over the wire only the
   // browser's tier exists; 'server' is reserved for in-Worker build jobs.
   const tier = (raw as { tier?: unknown })?.tier
   if (tier !== undefined && tier !== 'client-lite') return json({ error: 'Unknown tier.' }, 400)
   const report = validReport(raw)
-  if (!report) return json({ error: 'That isn’t a puzzle report.' }, 400)
+  if (!report) return json({ error: "That isn't a puzzle report." }, 400)
   const built = buildPacket(report)
-  if (!built.ok) return json({ error: `That position can’t be explained (${built.error}).` }, 422)
+  if (!built.ok) return json({ error: `That position can't be explained (${built.error}).` }, 422)
   // Collapse to the stored eval line before the self-check, the
   // store, and (on the explain path) the narrator ever see the packet
   const pkt = reconcileWithLine(stampTier(built.packet, 'client-lite'), report.lineCp)
   const problems = packetProblems(pkt)
-  if (problems.length) return json({ error: `That position can’t be explained (${problems[0]}).` }, 422)
+  if (problems.length) return json({ error: `That position can't be explained (${problems[0]}).` }, 422)
   const hash = await packetHash({ fen: report.fen, solution: report.solution, band: report.band })
   pkt.meta.packetHash = hash
   if (await env.PACKETS.get(hash)) return json({ packetHash: hash, existing: true })
@@ -184,9 +184,9 @@ async function narrateAndCache(pkt: Packet, solved: string | undefined, cacheKey
 // certify-and-POST path, which is the migration safety net.
 async function explainV2(raw: unknown, packetHashWanted: string, env: Env): Promise<{ packet: Packet; solved?: string } | Response> {
   const q = raw as { band?: unknown; tried?: unknown; solved?: unknown }
-  if (!BANDS.includes(q.band as Band)) return json({ error: 'That isn’t a packet reference.' }, 400)
-  if (q.tried !== undefined && typeof q.tried !== 'string') return json({ error: 'That isn’t a packet reference.' }, 400)
-  if (q.solved !== undefined && (typeof q.solved !== 'string' || !UCI.test(q.solved))) return json({ error: 'That isn’t a packet reference.' }, 400)
+  if (!BANDS.includes(q.band as Band)) return json({ error: "That isn't a packet reference." }, 400)
+  if (q.tried !== undefined && typeof q.tried !== 'string') return json({ error: "That isn't a packet reference." }, 400)
+  if (q.solved !== undefined && (typeof q.solved !== 'string' || !UCI.test(q.solved))) return json({ error: "That isn't a packet reference." }, 400)
   const stored = await env.PACKETS.get(packetHashWanted)
   let pkt: Packet | undefined
   try {
@@ -224,12 +224,12 @@ async function explain(request: Request, env: Env, ctx: { waitUntil(p: Promise<u
   try {
     raw = JSON.parse(g.body)
   } catch {
-    return json({ error: 'That isn’t a puzzle report.' }, 400)
+    return json({ error: "That isn't a puzzle report." }, 400)
   }
 
   if (raw && typeof raw === 'object' && (raw as { v?: unknown }).v === 2) {
     const wanted = (raw as { packetHash?: unknown }).packetHash
-    if (typeof wanted !== 'string' || !wanted.startsWith('sha256:')) return json({ error: 'That isn’t a packet reference.' }, 400)
+    if (typeof wanted !== 'string' || !wanted.startsWith('sha256:')) return json({ error: "That isn't a packet reference." }, 400)
     const v2 = await explainV2(raw, wanted, env)
     if (v2 instanceof Response) return v2
     return narrateAndCache(v2.packet, v2.solved, cacheKey, ctx, env)
@@ -237,13 +237,13 @@ async function explain(request: Request, env: Env, ctx: { waitUntil(p: Promise<u
 
   if (raw && typeof raw === 'object' && 'best' in raw && (raw as { best: { san?: unknown } }).best?.san) return json({ error: 'lidrill was updated. Reload the page.' }, 409)
   const report = validReport(raw)
-  if (!report) return json({ error: 'That isn’t a puzzle report.' }, 400)
+  if (!report) return json({ error: "That isn't a puzzle report." }, 400)
   // The solving move selects the explanation frame; absent, the
   // contrast (miss) frame serves, as before
   const solved = (raw as { solved?: unknown }).solved
-  if (solved !== undefined && (typeof solved !== 'string' || !UCI.test(solved))) return json({ error: 'That isn’t a puzzle report.' }, 400)
+  if (solved !== undefined && (typeof solved !== 'string' || !UCI.test(solved))) return json({ error: "That isn't a puzzle report." }, 400)
   const built = buildPacket(report)
-  if (!built.ok) return json({ error: `That position can’t be explained (${built.error}).` }, 422)
+  if (!built.ok) return json({ error: `That position can't be explained (${built.error}).` }, 422)
   const pkt = reconcileWithLine(stampTier(built.packet, 'client-lite'), report.lineCp)
   pkt.meta.packetHash = await packetHash({ fen: report.fen, solution: report.solution, band: report.band })
 
@@ -301,7 +301,7 @@ async function syncProxy(request: Request, url: URL, env: Env, ctx: { waitUntil(
     headers: { 'x-lidrill-key': env.LIDRILL_KEY, ...(method === 'POST' || method === 'PUT' || method === 'DELETE' ? { 'content-type': request.headers.get('content-type') ?? 'application/json' } : {}) },
     ...(method === 'POST' || method === 'PUT' ? { body: await request.text() } : {}),
   }).catch(() => undefined)
-  if (!res) return json({ error: 'Sync isn’t available right now.' }, 502)
+  if (!res) return json({ error: "Sync isn't available right now." }, 502)
   return new Response(res.body, { status: res.status, headers: { 'content-type': 'application/json' } })
 }
 
@@ -319,7 +319,7 @@ async function maia(request: Request, env: Env, route: 'move' | 'draw' | 'policy
   if (body.length > 10_000) return json({ error: 'Too large' }, 413)
   const res = await fetch(`${env.BACKEND_URL}/maia/${route}`, { method: 'POST', headers: { 'x-lidrill-key': env.LIDRILL_KEY, 'content-type': 'application/json' }, body }).catch(() => undefined)
   if (res?.status === 400) return json({ error: refused }, 400)
-  if (!res?.ok) return json({ error: 'Maia isn’t available right now.' }, 502)
+  if (!res?.ok) return json({ error: "Maia isn't available right now." }, 502)
   return json(await res.json())
 }
 
@@ -335,8 +335,8 @@ async function evals(request: Request, env: Env, route: 'get' | 'put'): Promise<
   const body = await request.text()
   if (body.length > 50_000) return json({ error: 'Too large' }, 413)
   const res = await fetch(`${env.BACKEND_URL}/evals/${route}`, { method: 'POST', headers: { 'x-lidrill-key': env.LIDRILL_KEY, 'content-type': 'application/json' }, body }).catch(() => undefined)
-  if (res?.status === 400 || res?.status === 422) return json({ error: 'That isn’t a game.' }, 400)
-  if (!res?.ok) return json({ error: 'Shared analysis isn’t available right now.' }, 502)
+  if (res?.status === 400 || res?.status === 422) return json({ error: "That isn't a game." }, 400)
+  if (!res?.ok) return json({ error: "Shared analysis isn't available right now." }, 502)
   return json(await res.json())
 }
 
@@ -371,8 +371,8 @@ async function flag(request: Request, env: Env): Promise<Response> {
   const body = await request.text()
   if (body.length > 6000) return json({ error: 'Too large' }, 413)
   const res = await fetch(`${env.BACKEND_URL}/stats/flag`, { method: 'POST', headers: { 'x-lidrill-key': env.LIDRILL_KEY, 'content-type': 'application/json' }, body }).catch(() => undefined)
-  if (res?.status === 400 || res?.status === 422) return json({ error: 'That isn’t a report.' }, 400)
-  if (!res?.ok) return json({ error: 'Reports aren’t available right now.' }, 502)
+  if (res?.status === 400 || res?.status === 422) return json({ error: "That isn't a report." }, 400)
+  if (!res?.ok) return json({ error: "Reports aren't available right now." }, 502)
   return json({ ok: true })
 }
 
@@ -382,9 +382,9 @@ export default {
     if (url.pathname === '/api/challenge') return challenge(request, env)
     if (url.pathname === '/api/packet') return packet(request, env)
     if (url.pathname === '/api/explain') return explain(request, env, ctx)
-    if (url.pathname === '/api/maia/move') return maia(request, env, 'move', 'Maia can’t move from that position.')
-    if (url.pathname === '/api/maia/draw') return maia(request, env, 'draw', 'Maia can’t answer a draw offer in that position.')
-    if (url.pathname === '/api/maia/policy') return maia(request, env, 'policy', 'Maia can’t move from that position.', env.POLICY_LIMIT)
+    if (url.pathname === '/api/maia/move') return maia(request, env, 'move', "Maia can't move from that position.")
+    if (url.pathname === '/api/maia/draw') return maia(request, env, 'draw', "Maia can't answer a draw offer in that position.")
+    if (url.pathname === '/api/maia/policy') return maia(request, env, 'policy', "Maia can't move from that position.", env.POLICY_LIMIT)
     if (url.pathname === '/api/ping') return ping(request, env, ctx)
     if (url.pathname === '/api/flag') return flag(request, env)
     if (url.pathname === '/api/evals/get') return evals(request, env, 'get')

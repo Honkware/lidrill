@@ -1,7 +1,7 @@
 import type { VNode } from 'snabbdom'
 import type { Ctrl } from '../ctrl'
 import { el } from '../el'
-import { button, dots, icon, label, listRow, rowList, type Mark } from './ui'
+import { button, dots, fact, icon, label, listRow, rowList, type Mark } from './ui'
 
 export interface Missed {
   text: string
@@ -22,22 +22,28 @@ export interface Summary {
 // score, a square per item, the counts, rows that open what was missed, and
 // the next thing to do
 export function summary(ctrl: Ctrl, s: Summary): VNode {
-  return el('div', 'space-y-4', [
-    el('p', 'font-display text-4xl tabular-nums', { class: { 'text-accent': s.tone === 'good', 'text-bad': s.tone === 'bad' } }, s.score),
-    dots(s.marks, -1, s.score),
-    el(
-      'div',
-      'flex flex-wrap gap-x-6 gap-y-2',
-      s.counts.map(([name, v]) => el('div', [el('p', 'text-xs text-dim', name), el('p', 'font-medium tabular-nums', String(v))])),
-    ),
+  return el('div', 'space-y-3', [
+    el('div', 'rail divide-y divide-line', [
+      el('div', 'space-y-2.5 px-3.5 py-3', [
+        el('p', 'font-display text-2xl tracking-tight tabular-nums', { class: { 'text-accent': s.tone === 'good', 'text-bad': s.tone === 'bad' } }, s.score),
+        dots(s.marks, -1, s.score),
+      ]),
+      s.counts.length
+        ? el(
+            'div',
+            'flex flex-wrap gap-x-6 gap-y-2 px-3.5 py-3',
+            s.counts.map(([name, v]) => fact(name, String(v))),
+          )
+        : null,
+    ]),
     s.missed?.length
       ? el('div', 'space-y-2', [
           label('Missed'),
           rowList(
             s.missed.map(m =>
-              listRow(m.open, [el('span', 'min-w-0 flex-1 truncate text-sm', m.text), m.move ? el('span', 'text-sm font-medium', m.move) : null, icon('next', 16)]),
+              listRow(m.open, [el('span', 'min-w-0 flex-1 truncate text-sm', m.text), m.move ? el('span', 'text-sm font-medium', m.move) : null, el('span', 'text-dim', [icon('next', 16)])]),
             ),
-            'overflow-hidden rounded-xl bg-surface',
+            'overflow-hidden rounded-lg border border-line bg-surface',
           ),
         ])
       : null,

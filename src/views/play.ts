@@ -8,7 +8,7 @@ import { history, MAX_LEVEL, MIN_LEVEL, startLabel } from '../maia'
 import { material, readGame, TIMES, type PlayRun, type SavedGame } from '../play'
 import { el } from '../el'
 import { moveTable, score } from './moves'
-import { board, boardScreen, btnClass, button, card, dateLabel, errorLine, jumps, judgColor, label, listRow, loading, plural, rowList, segmented } from './ui'
+import { board, boardScreen, btnClass, button, card, dateLabel, errorLine, fact, jumps, JUDGMENTS, judgColor, label, listRow, loading, plural, rowList, segmented } from './ui'
 import { nextButtons } from './summary'
 import { playTimeLine } from './time'
 
@@ -29,37 +29,39 @@ export function setupView(ctrl: Ctrl): VNode {
       `${by < 0 ? '−' : '+'}${Math.abs(by)}`,
     )
   return el('div', 'mx-auto max-w-xl space-y-4', [
-    el('h1', 'font-display text-2xl', 'Play'),
+    el('h1', 'font-display text-2xl tracking-tight', 'Play'),
     card([
-      el('p', 'text-center font-display text-3xl tabular-nums', { attrs: { title: 'Approximate Lichess blitz rating' } }, `about ${level}`),
-      el('p', 'mt-1 text-center text-sm text-dim', `${time === 'unlimited' ? 'Unlimited' : time} · ${COLOUR[color]} · ${PACE[pace]}`),
-      el('div', 'mt-5 grid gap-2', [
-        saved ? button('Continue game', () => ctrl.go('maia')) : null,
-        button('Play', () => ctrl.startPlay(false), saved ? 'plain' : 'primary'),
+      el('div', [
+        el('p', 'text-center font-display text-3xl tracking-tight tabular-nums', `about ${level}`),
+        el('p', 'mt-1 text-center text-sm text-dim', `${time === 'unlimited' ? 'Unlimited' : time} · ${COLOUR[color]} · ${PACE[pace]}`),
+        el('div', 'mt-4 grid gap-2', [
+          saved ? button('Continue game', () => ctrl.go('maia')) : null,
+          button('Play', () => ctrl.startPlay(false), saved ? 'plain' : 'primary'),
+        ]),
+        saved ? el('p', 'mt-2 text-center text-xs text-dim', savedText(saved)) : null,
       ]),
-      saved ? el('p', 'mt-2 text-center text-xs text-dim', savedText(saved)) : null,
-    ]),
-    card([
-      label('Level'),
-      levelLine(ctrl, ctrl.maiaSpeed),
-      el('div', 'mt-3 grid grid-cols-6 gap-2', [-100, -10, -1, 1, 10, 100].map(step)),
-      ctrl.playLevel === undefined
-        ? null
-        : el('p', 'mt-2 text-center text-xs text-dim', [
-            // A link in the line of text, so not a button()
-            el('button', 'underline', { attrs: { type: 'button' }, on: { click: () => ctrl.stepMaiaLevel(0) } }, 'Back to the level that follows your results'),
-          ]),
-      // Seven times fit a phone's card only with the symbol for unlimited
-      segments('Time', TIMES.map(t => (t === 'unlimited' ? [t, '∞', 'Unlimited'] : [t, t])), time, t => ctrl.setPlayChoice({ time: t })),
-      segments('Color', [['white', 'White'], ['black', 'Black'], ['random', 'Random']], color, c => ctrl.setPlayChoice({ color: c })),
-      segments('Pace', [['human', 'Human'], ['instant', 'Instant']], pace, p => ctrl.setPlayChoice({ pace: p }), 'Human takes about as long as a person; Instant replies at once'),
+      el('div', 'mt-5 border-t border-line pt-4', [
+        label('Level'),
+        levelLine(ctrl, ctrl.maiaSpeed),
+        el('div', 'mt-3 grid grid-cols-6 gap-2', [-100, -10, -1, 1, 10, 100].map(step)),
+        ctrl.playLevel === undefined
+          ? null
+          : el('p', 'mt-2 text-center text-xs text-dim', [
+              // A link in the line of text, so not a button()
+              el('button', 'underline', { attrs: { type: 'button' }, on: { click: () => ctrl.stepMaiaLevel(0) } }, 'Auto'),
+            ]),
+        // Seven times fit a phone's card only with the symbol for unlimited
+        segments('Time', TIMES.map(t => (t === 'unlimited' ? [t, '∞', 'Unlimited'] : [t, t])), time, t => ctrl.setPlayChoice({ time: t })),
+        segments('Color', [['white', 'White'], ['black', 'Black'], ['random', 'Random']], color, c => ctrl.setPlayChoice({ color: c })),
+        segments('Pace', [['human', 'Human'], ['instant', 'Instant']], pace, p => ctrl.setPlayChoice({ pace: p })),
+      ]),
     ]),
     ctrl.playStarts.length
       ? el('div', 'space-y-2', [
           label('From your games'),
           rowList(
             ctrl.playStarts.slice(0, 5).map(s => listRow(() => ctrl.startPlay(s), [el('span', 'min-w-0 truncate text-sm', `${startLabel(s)}, ${dateLabel(s.playedAt)}`)])),
-            'overflow-hidden rounded-xl bg-surface',
+            'overflow-hidden rounded-lg border border-line bg-surface',
           ),
         ])
       : null,
@@ -84,9 +86,9 @@ function levelLine(ctrl: Ctrl, speed: MaiaSpeed): VNode | null {
   return el('div', 'mt-3', { attrs: { title: `Estimate over the last ${n} ${speed} games` } }, [
     el('div', 'flex items-center gap-2 text-xs tabular-nums text-dim', [
       el('span', String(pts[0])),
-      // Stretched to the card's width; the stroke stays 2px wide
+      // Stretched to the card's width; the stroke stays 1.75px wide
       h('svg', { attrs: { viewBox: `0 0 ${w} ${ht}`, preserveAspectRatio: 'none', height: ht, class: 'min-w-0 flex-1', 'aria-hidden': 'true' } }, [
-        h('polyline', { attrs: { points: xy, fill: 'none', class: 'stroke-accent', 'stroke-width': 2, 'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke' } }),
+        h('polyline', { attrs: { points: xy, fill: 'none', class: 'stroke-accent', 'stroke-width': 1.75, 'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke' } }),
       ]),
       el('span', String(pts.at(-1))),
     ]),
@@ -109,26 +111,31 @@ export function playView(ctrl: Ctrl): VNode {
   const { level, start, color } = run.opts
   const m = material(run.fen)
   const moves = run.moves.length ? moveTable(run.moves, run.viewPly, ply => run.go(ply), run.result && score(run.result, color)) : null
+  const jumpBar = jumps(run.viewPly, 0, run.moves.length, ply => run.go(ply))
   return boardScreen({
     title: 'Play Maia',
     back: () => ctrl.back('play'),
     above: player(run, m, opposite(color), `Maia, about ${level}`),
     board: board(run.key, e => run.mount(e)),
     below: player(run, m, color, 'You'),
-    controls: run.live ? null : jumps(run.viewPly, 0, run.moves.length, ply => run.go(ply)),
+    controls: run.live ? el('div', 'invisible', { attrs: { 'aria-hidden': 'true' } }, [jumpBar]) : jumpBar,
     side: [
       // Once it is over the summary comes first, in view under the board on a phone
       ...(run.state === 'over'
-        ? [over(ctrl), moves]
+        ? [el('div', 'rail divide-y divide-line', [el('div', 'p-3.5', [over(ctrl)]), moves])]
         : [
             run.promoting ? promotion(run) : null,
-            start ? el('p', 'text-sm', `From move ${Math.floor(start.moves.length / 2) + 1} of an earlier game${start.opening ? `, ${start.opening.split(':')[0]}` : ''}.`) : null,
-            el('div', 'flex gap-6 text-sm', [
-              el('div', [el('p', 'text-xs text-dim', 'You play'), el('p', 'font-medium', color)]),
-              run.last ? el('div', [el('p', 'text-xs text-dim', 'Maia played'), el('p', 'font-medium', run.last)]) : null,
+            el('div', 'rail divide-y divide-line', [
+              el('div', 'space-y-2 px-3.5 py-3', [
+                start ? el('p', 'text-sm text-dim', `Move ${Math.floor(start.moves.length / 2) + 1}${start.opening ? ` · ${start.opening.split(':')[0]}` : ''}`) : null,
+                el('div', 'flex gap-6 text-sm', [
+                  fact('You play', color),
+                  run.last ? fact('Maia played', run.last) : null,
+                ]),
+              ]),
+              moves,
+              el('div', 'px-3.5 py-3', [live(ctrl)]),
             ]),
-            moves,
-            live(ctrl),
           ]),
     ],
   })
@@ -146,7 +153,7 @@ function player(run: PlayRun, m: ReturnType<typeof material>, color: Color, name
   const lead = color === 'white' ? m.diff : -m.diff
   const ms = run.clock(color)
   return el('div', 'flex h-10 items-center gap-2 px-2 wide:px-0', [
-    el('span', 'shrink-0 text-sm font-medium', { attrs: name === 'You' ? {} : { title: 'Approximate Lichess blitz rating' } }, name),
+    el('span', 'shrink-0 text-sm font-medium', name),
     el('span', 'mat flex min-w-0 flex-1 items-center overflow-hidden', [
       ...m[color].map(role => el('span', `piece-preview ${opposite(color)} ${role}`)),
       lead > 0 ? el('span', 'ml-3 text-sm text-dim tabular-nums', `+${lead}`) : null,
@@ -166,7 +173,7 @@ function promotion(run: PlayRun): VNode {
       // 56px, a size up from an icon button, to fit the piece
       el(
         'button',
-        'grid size-14 place-items-center rounded-lg bg-raised',
+        'grid size-14 place-items-center rounded-lg border border-line bg-raised transition-colors hover:bg-hover active:bg-press',
         { attrs: { type: 'button', 'aria-label': `Promote to ${role}`, title: `Promote to ${role}` }, on: { click: () => void run.promote(piece) } },
         [el('span', `piece-preview ${run.opts.color} ${role}`)],
       ),
@@ -180,7 +187,7 @@ function live(ctrl: Ctrl): VNode {
   return el('div', 'space-y-3', [
     run.state === 'failed'
       ? el('div', 'space-y-2', [errorLine(run.error), button('Try again', () => run.retry(), 'plain')])
-      : el('p', 'text-sm text-dim', run.state === 'thinking' ? 'Maia is thinking…' : run.offering ? 'Draw offered…' : run.note ? `${run.note} Your move.` : 'Your move.'),
+      : el('p', 'text-sm text-dim', run.state === 'thinking' ? 'Maia is thinking...' : run.offering ? 'Draw offered...' : run.note ? `${run.note} Your move.` : 'Your move.'),
     el('div', 'flex flex-wrap gap-2', [
       run.live ? null : button('Back to the game', () => run.go(run.moves.length), 'plain'),
       ...(run.resigning
@@ -197,22 +204,20 @@ function over(ctrl: Ctrl): VNode {
   const solve = !!ids?.length
   return el('div', 'space-y-4', [
     el('div', [
-      el('p', 'font-display text-xl', { class: { 'text-accent': run.result === 'win', 'text-bad': run.result === 'loss' } }, RESULT[run.result!]),
+      el('p', 'font-display text-xl tracking-tight', { class: { 'text-accent': run.result === 'win', 'text-bad': run.result === 'loss' } }, RESULT[run.result!]),
       el('p', 'text-sm text-dim', `${run.ending}.`),
     ]),
     run.tooShort
-      ? el('p', 'text-sm text-dim', 'Resigned in under 5 moves, so not saved.')
+      ? el('p', 'text-sm text-dim', 'Too short to save.')
       : game
-        ? el('p', 'text-sm', ['Estimate against Maia: ', el('span', 'font-medium tabular-nums', `${run.opts.rating} → ${ctrl.maiaRatingAt(game.speed)}`)])
+        ? el('p', 'text-sm', ['Estimate against Maia: ', el('span', 'font-medium tabular-nums', `${run.opts.rating} -> ${ctrl.maiaRatingAt(game.speed)}`)])
         : null,
     game ? playTimeLine(game) : null,
-    !game ? null : ids ? analysis(game, run.opts.color, ids, ctrl) : el('p', 'text-sm text-dim', ctrl.syncing ? 'Analyzing the game…' : 'Not analyzed yet.'),
+    !game ? null : ids ? analysis(game, run.opts.color, ids, ctrl) : el('p', 'text-sm text-dim', ctrl.syncing ? 'Analyzing the game...' : 'Not analyzed yet.'),
     el('div', 'flex flex-wrap gap-2', [button('Rematch', () => ctrl.rematch(), 'plain'), game ? button('Review the game', () => ctrl.go('game', game.id), 'plain') : null]),
     nextButtons(ctrl, !solve),
   ])
 }
-
-const JUDGED = [['inaccuracy', 'inaccuracies'], ['mistake', 'mistakes'], ['blunder', 'blunders']] as const
 
 // Once the game is analyzed: both accuracies, the player's slips, and the
 // puzzles made from them
@@ -231,7 +236,7 @@ function analysis(game: Game, color: Color, ids: string[], ctrl: Ctrl): VNode {
     el(
       'p',
       'flex flex-wrap gap-x-4 text-sm',
-      JUDGED.map(([j, many]) => {
+      JUDGMENTS.map(([j, many]) => {
         const n = mine.filter(m => m.judg === j).length
         return el('span', { class: { [judgColor[j]]: n > 0, 'text-dim': !n } }, [el('strong', 'tabular-nums', String(n)), ` ${n === 1 ? j : many}`])
       }),
@@ -239,7 +244,7 @@ function analysis(game: Game, color: Color, ids: string[], ctrl: Ctrl): VNode {
     ids.length
       ? el('div', 'space-y-2', [
           el('p', 'text-sm', `${plural(ids.length, 'puzzle')} from this game.`),
-          button(ids.length === 1 ? 'Solve it' : 'Solve them', () => ctrl.solvePuzzles(ids)),
+          button(ids.length === 1 ? 'Solve it' : 'Solve them', () => ctrl.solvePuzzles(ids, game.id)),
         ])
       : el('p', 'text-sm text-dim', 'No puzzles from this game.'),
   ])

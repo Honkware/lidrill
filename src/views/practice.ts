@@ -4,18 +4,28 @@ import type { Game, Practice, PracticeKind } from '../db'
 import { el } from '../el'
 import { CLEAR_AFTER, nextOpen } from '../practice'
 import { summary } from './summary'
-import { board, boardScreen, button, empty, icon, listRow, loading, loadingBlock, pawns, rowList } from './ui'
+import { board, boardScreen, button, empty, fact, icon, listRow, loading, loadingBlock, pawns, rowList, segmented } from './ui'
 
-const TITLE: Record<PracticeKind, string> = { conversion: 'Conversion', defense: 'Defense' }
+const TITLE: Record<PracticeKind, string> = { conversion: 'Winning', defense: 'Holding' }
 
-// Conversion or defense: every position found in the analyzed games, the
-// open ones first
-export function practiceListView(ctrl: Ctrl, kind: PracticeKind): VNode {
+// Winning and holding positions found in analyzed games, open ones first
+export function practiceListView(ctrl: Ctrl): VNode {
+  const kind = ctrl.practiceFilter
+  const locked = kind === 'defense' && ctrl.profile?.band === 'beginner'
   const items = (ctrl.practiceList ?? []).filter(p => p.kind === kind).sort((a, b) => Number(a.cleared) - Number(b.cleared) || b.ply - a.ply)
   return el('div', 'mx-auto max-w-2xl space-y-4', [
-    el('h1', 'font-display text-2xl', TITLE[kind]),
-    kind === 'defense' && ctrl.profile?.band === 'beginner'
-      ? empty('Unlocks at club level (rated 1000+).')
+    el('h1', 'font-display text-2xl tracking-tight', 'Practice'),
+    segmented(
+      'Practice type',
+      [
+        ['conversion', 'Winning'],
+        ['defense', 'Holding'],
+      ],
+      kind,
+      k => ctrl.setPracticeFilter(k),
+    ),
+    locked
+      ? empty('Holding unlocks at club level (rated 1000+).')
       : !ctrl.practiceList
         ? loadingBlock('h-60')
         : items.length
@@ -35,7 +45,7 @@ export function practiceListView(ctrl: Ctrl, kind: PracticeKind): VNode {
                       ),
                 ]),
               ),
-              'overflow-hidden rounded-xl bg-surface',
+              'overflow-hidden rounded-lg border border-line bg-surface',
             )
           : empty('None in analyzed games yet.'),
   ])
@@ -46,25 +56,31 @@ export function practiceView(ctrl: Ctrl): VNode {
   if (!run) return loading()
   const p = run.practice
   const title = TITLE[p.kind]
-  // One line, and the numbers live in the side stats, not in sentences
   const goal = p.kind === 'conversion' ? 'Win from here.' : 'Hold.'
   const target = p.kind === 'conversion' ? '+10' : '12 moves'
   const targetNote = p.kind === 'conversion' ? 'Reach +10 or mate; dropping below +2 ends it.' : 'Slip at most a pawn from where you started.'
   const done = run.state === 'won' || run.state === 'lost'
-  if (done) return boardScreen({ title, back: () => ctrl.back(p.kind), board: board(`${p.id}:${p.attempts}`, e => run.mount(e)), side: [practiceSummary(ctrl)] })
+  if (done) return boardScreen({ title, back: () => ctrl.back('practice'), board: board(`${p.id}:${p.attempts}`, e => run.mount(e)), side: [practiceSummary(ctrl)] })
   return boardScreen({
     title,
-    back: () => ctrl.back(p.kind),
+    back: () => ctrl.back('practice'),
     board: board(`${p.id}:${p.attempts}`, e => run.mount(e)),
     side: [
-      el('p', 'text-sm', goal),
-      el('div', 'flex gap-6 text-sm', [
-        el('div', [el('p', 'text-xs text-dim', 'Target'), el('p', 'font-medium tabular-nums', { attrs: { title: targetNote } }, target)]),
-        el('div', [el('p', 'text-xs text-dim', 'Eval'), el('p', 'font-medium tabular-nums', pawns(run.cp))]),
-        el('div', [el('p', 'text-xs text-dim', 'Your moves'), el('p', 'font-medium tabular-nums', String(run.moves))]),
-        run.last ? el('div', [el('p', 'text-xs text-dim', `${run.lastBy} played`), el('p', 'font-medium', run.last)]) : null,
+      el('div', 'rail divide-y divide-line', [
+        el('div', 'space-y-1 px-3.5 py-3', [
+          el('p', 'text-sm font-medium', goal),
+          el('p', 'text-xs text-dim', targetNote),
+        ]),
+        el('div', 'flex flex-wrap gap-6 px-3.5 py-3 text-sm', [
+          fact('Target', target),
+          fact('Eval', pawns(run.cp)),
+          fact('Your moves', String(run.moves)),
+          run.last ? fact(`${run.lastBy} played`, run.last) : null,
+        ]),
+        el('div', 'px-3.5 py-2.5', [
+          el('p', 'text-sm text-dim', run.state === 'thinking' ? `${run.opponent} is thinking...` : 'Your move.'),
+        ]),
       ]),
-      el('p', 'text-sm text-dim', run.state === 'thinking' ? `${run.opponent} is thinking…` : 'Your move.'),
     ],
   })
 }

@@ -7,6 +7,7 @@ import type { Ctrl } from '../ctrl'
 import type { Puzzle } from '../db'
 import { el } from '../el'
 import type { Replay } from '../replay'
+import { evalBar, wheelBoard } from './analysis'
 import { puzzleJumps, puzzleSide } from './drill'
 import { summary } from './summary'
 import { board, boardScreen, button, dots, loading, plural, type Mark } from './ui'
@@ -15,7 +16,14 @@ export function replayView(ctrl: Ctrl): VNode {
   const r = ctrl.replay
   if (!r) return loading()
   const title = `Turning points${r.game.opponent ? ` vs ${r.game.opponent}` : ''}`
-  return boardScreen({ title, back: () => ctrl.back('games'), board: board(`replay:${r.game.id}`, e => r.mount(e)), controls: r.drill && puzzleJumps(r.drill), side: [side(ctrl, r)] })
+  const d = r.drill
+  const bar = d?.state === 'view' && d.ceval.enabled ? evalBar(d.ceval.lines[0]?.eval, d.orientation === 'black') : null
+  const b = wheelBoard(
+    board(`replay:${r.game.id}`, e => r.mount(e)),
+    () => r.drill?.state === 'view',
+    delta => r.drill?.go(r.drill.cursor + delta),
+  )
+  return boardScreen({ title, back: () => ctrl.back('games'), evalBar: bar, board: b, controls: d && puzzleJumps(d), side: [side(ctrl, r)] })
 }
 
 const answer = (p: Puzzle) => makeSan(Chess.fromSetup(parseFen(p.fen).unwrap()).unwrap(), parseUci(p.solution[0])!)

@@ -3,16 +3,12 @@ import type { Ctrl } from '../ctrl'
 import type { Game } from '../db'
 import { el } from '../el'
 import { AFTER_MOVE, gameTime, MIN_GAMES, slowest, TROUBLE, type GameTime, type Pace, type TimeProfile } from '../time'
-import { limitFor } from '../timed'
-import { button, card, label, pct } from './ui'
+import { card, fact, label, pct } from './ui'
 
 const secs = (s: number) => `${s < 10 ? s.toFixed(1) : Math.round(s)} s`
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 
 const FILL = { inaccuracy: 'fill-inaccuracy', mistake: 'fill-mistake', blunder: 'fill-blunder' } as const
-
-const fact = (name: string, value: string, bad = false) =>
-  el('div', 'min-w-0', [el('p', 'text-xs text-dim', name), el('p', 'font-medium tabular-nums', { class: { 'text-bad': bad } }, value)])
 
 // One bar per timed move, stretched to the card's width, with the game's
 // median as a dashed line
@@ -26,7 +22,7 @@ function bars(t: GameTime): VNode {
       h('rect', { attrs: { x: i * 4, y: y(m.secs), width: 3, height: ht - y(m.secs), class: m.judg ? FILL[m.judg] : 'fill-dim opacity-40' } }, [h('title', `Move ${m.move}: ${secs(m.secs)}`)]),
     ),
     // Over the gaps between bars; a bar shows its own title
-    h('title', `Seconds per move from move 2; the dashed line is your median, ${secs(t.median)}`),
+    h('title', `Seconds per move · median ${secs(t.median)}`),
     h('line', { attrs: { x1: 0, x2: w, y1: y(t.median), y2: y(t.median), class: 'stroke-fg', 'stroke-width': 1, 'stroke-dasharray': '3 3', 'vector-effect': 'non-scaling-stroke' } }),
   ])
 }
@@ -42,7 +38,7 @@ export function timeCard(g: Game): VNode | null {
       label('Time'),
       bars(t),
       el('div', 'grid grid-cols-3 gap-3 text-sm', [
-        fact('Used by move 15', t.usedBy15 === undefined ? '–' : pct(t.usedBy15)),
+        fact('Used by move 15', t.usedBy15 === undefined ? '-' : pct(t.usedBy15)),
         fact('Slowest move', `${secs(slow.secs)}, move ${slow.move}`),
         t.lostOnTime ? fact('Clock', 'Lost on time', true) : fact('Lowest clock', `${clock(low.left)}, move ${low.move}`, low.left < TROUBLE * t.tc.base),
       ]),
@@ -51,15 +47,13 @@ export function timeCard(g: Game): VNode | null {
   )
 }
 
-// The words for FAST and SLOW in time.ts
 const PACE: [Pace, string][] = [
-  ['fast', 'Fast, under half the game median'],
+  ['fast', 'Fast'],
   ['normal', 'Normal'],
-  ['slow', 'Slow, over twice the game median'],
+  ['slow', 'Slow'],
 ]
 
-// On Games, under the list: where the clock goes across the
-// player's recent games, and the timed puzzles built on it
+// On Games, under the list: where the clock goes across the player's recent games
 export function timeProfileCard(ctrl: Ctrl): VNode | null {
   const p = ctrl.timeProfiles[0]
   if (!p) return card([label('Time'), el('p', 'mt-1 text-sm text-dim', `Needs ${MIN_GAMES} analyzed blitz or rapid games with clocks.`)])
@@ -68,16 +62,12 @@ export function timeProfileCard(ctrl: Ctrl): VNode | null {
       label('Time'),
       el('p', 'text-sm text-dim', `${p.speed === 'blitz' ? 'Blitz' : 'Rapid'}, last ${p.games} games`),
       el('div', 'grid grid-cols-2 gap-3 text-sm', [
-        fact('Used by move 15, on average', p.usedBy15 === undefined ? '–' : pct(p.usedBy15)),
-        fact(`Median time per move after move ${AFTER_MOVE}`, secs(p.think)),
-        fact(`Time trouble, under ${pct(TROUBLE)} of the base`, `${p.trouble} of ${p.games} games`, p.trouble > 0),
+        fact('Used by move 15', p.usedBy15 === undefined ? '-' : pct(p.usedBy15)),
+        fact(`Median after move ${AFTER_MOVE}`, secs(p.think)),
+        fact('Time trouble', `${p.trouble} of ${p.games} games`, p.trouble > 0),
         fact('Lost on time', `${p.lostOnTime} of ${p.games} games`, p.lostOnTime > 0),
       ]),
       paceTable(p),
-      el('div', 'flex flex-wrap items-center gap-3', [
-        button('Move under a clock', () => void ctrl.startTimed('games'), 'plain'),
-        el('p', 'text-xs text-dim', `${limitFor(p.think, 1)} s a move`),
-      ]),
     ],
     'space-y-3',
   )
@@ -98,28 +88,13 @@ function paceTable(p: TimeProfile): VNode {
       'tbody',
       PACE.map(([k, name]) => {
         const { moves, errors } = p.pace[k]
-        return el('tr', 'border-t border-raised', [
+        return el('tr', 'border-t border-line', [
           el('td', 'py-2 pr-2', name),
           el('td', 'py-2 pr-2 text-right tabular-nums', String(moves)),
-          el('td', 'py-2 text-right tabular-nums', moves ? `${errors} (${pct(errors / moves)})` : '–'),
+          el('td', 'py-2 text-right tabular-nums', moves ? `${errors} (${pct(errors / moves)})` : '-'),
         ])
       }),
     ),
-  ])
-}
-
-// Above the panel of a timed puzzle on the drill screen
-export function countdownBar(ctrl: Ctrl): VNode | null {
-  const c = ctrl.countdown
-  if (!ctrl.timed || !c || ctrl.review.viewing !== undefined) return null
-  return el('div', 'flex items-baseline justify-between gap-3', [
-    el(
-      'p',
-      'font-display text-2xl tabular-nums',
-      { attrs: { title: "Running out does not change the puzzle's schedule" }, class: { 'text-bad': c.out } },
-      c.out ? 'Out of time' : `${Math.ceil(c.left / 1000)} s`,
-    ),
-    el('p', 'text-xs text-dim', `${c.limit} s for this puzzle`),
   ])
 }
 

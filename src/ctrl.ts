@@ -5,7 +5,7 @@ import { deleteAllData, exportData, importData, sameUser } from './backup'
 import { db, type Auth, type Game, type JournalEntry, type MaiaSpeed, type Opening, type Practice, type PracticeKind, type Profile } from './db'
 import { Drill, SessionReview, type Outcome } from './drill'
 import { GameView } from './gameview'
-import { drillAction } from './keys'
+import { drillAction, isTypingTarget } from './keys'
 import { fetchLook, PREFERENCE_SCOPE } from './lichess/api'
 import { fetchStudyLines, listStudies, STUDY_READ_SCOPE, type StudyInfo } from './lichess/repertoire'
 import { STUDY_SCOPE, sendToStudy } from './lichess/study'
@@ -28,14 +28,13 @@ import { Replay } from './replay'
 import { movedTo, pageOf, type Moved, type Screen } from './routes'
 import { weeklyZeroHang } from './report'
 import { SAMPLES } from './samples'
-import { corpus, exportMarks, loadMarks, saveMarks, type Mark } from './precision'
+import type { Mark, Marks } from './precision'
 import { sound } from './sound'
 import { timeProfiles, type TimeProfile } from './time'
-import { Countdown, timedSet } from './timed'
 import { SignInExpired } from './sync/lichess'
 import { codeOf, keyOf, newSyncKey, readSyncKey, saveSyncKey } from './sync/key'
 import { serverSync as syncWithServer, syncedRows } from './sync/server'
-import { bury, DAILY_CAP, dueQueue, dueToday, inDeck, saveWhyMissed, unbury } from './train'
+import { bury, dueQueue, dueToday, unbury } from './train'
 
 export type { Screen } from './routes'
 
@@ -59,14 +58,12 @@ export interface Counts {
 export interface TodayData {
   streak: Streak
   weeks: { games: number; clean: number }[]
-  puzzlePerf?: { now: number; delta?: number }
 }
 
 // What is due now, for Train, the More menu and the Next button after a session
 export interface DueNow extends Due {
   puzzlesDone: number
   openingsDone: number
-  latest?: { game: Game; stops: number } // the latest analyzed game with turning points
 }
 
 export interface ReviewRow {
@@ -112,10 +109,10 @@ export class Ctrl {
   ownGames = false
   autoNext = readFlag('lidrill.autoNext')
   queueLeft = 0
-  // A "Move under a clock" session: seconds per puzzle, and the screen to go
-  // back to. Nothing in it is recorded, so it ends with a reload.
-  timed?: { from: Screen; limits: Map<string, number>; outs: number }
-  countdown?: Countdown
+  drillFromMaia?: string | true
+  practiceFilter: PracticeKind = 'conversion'
+  gamesLimit = 25
+  welcomeMode?: 'chesscom' | 'sync'
   replay?: Replay
   gameView?: GameView
   private gamePly?: number // where the next game opens, when not at the start
@@ -152,12 +149,17 @@ export class Ctrl {
   private trees = new Map<string, TreeNode[]>() // by openingArg, from the last count
   // The human precision pass: claim index and the reviewer's marks
   precisionIndex = 0
-  precisionMarks?: import('./precision').Marks
+  precisionMarks?: Marks
+  private precisionMod?: typeof import('./precision')
   private queue: string[] = []
   private abort?: AbortController
   private refreshing?: Promise<void>
   private lastRefresh = 0
   private depth = 0
+  private goingBack = 0
+  private replacing = false
+  private lastHash = ''
+  private gamesCacheKey = ''
   private loadedKey = ''
   // First load finished: until then screens show placeholders, not "no data"
   ready = false
@@ -167,7 +169,24 @@ export class Ctrl {
     this.redraw = redraw
     // Not before boot has read the account: a route would take the player
     // for a first visitor, and boot routes to the current hash anyway
-    window.addEventListener('hashchange', () => this.loaded && this.route())
+    window.addEventListener('hashchange', () => {
+      if (!this.loaded) return
+      const next = location.hash
+      const stateDepth = readDepth()
+      if (this.goingBack > 0) {
+        this.goingBack--
+      } else if (this.replacing) {
+        this.replacing = false
+        stampDepth(this.depth)
+      } else if (stateDepth !== undefined) {
+        this.depth = stateDepth
+      } else if (next !== this.lastHash) {
+        this.depth++
+        stampDepth(this.depth)
+      }
+      this.lastHash = next
+      void this.route()
+    })
     window.addEventListener('keydown', e => this.onKey(e))
     window.addEventListener('online', () => void this.serverSync())
     this.boot()
@@ -186,6 +205,9 @@ export class Ctrl {
     this.auth = await db.auth.get('lichess')
     this.profile = await db.profile.get('me')
     applyLook(this.profile)
+    this.lastHash = location.hash
+    this.depth = 0
+    stampDepth(0)
     this.loaded = true
     await this.route()
     if (after?.startsWith('study:')) this.sendStudy(after.slice(6))
@@ -205,16 +227,23 @@ export class Ctrl {
     return !this.auth && !this.profile?.chesscomUser
   }
 
+  private replaceHash(hash: string) {
+    if (location.hash === hash) return
+    this.replacing = true
+    this.lastHash = hash
+    location.replace(hash)
+  }
+
   // Screens are routed through the URL hash so the phone's back button
   // works: #/games, #/game/<id>, #/replay/<id>, #/practice/<id>, #/drill, #/play
   private async route() {
     const [name, ...rest] = location.hash.replace(/^#\/?/, '').split('/')
     const arg = decodeURIComponent(rest.join('/'))
     const moved = movedTo(name)
-    if (moved) return location.replace(`#/${moved}`)
+    if (moved) return this.replaceHash(`#/${moved}`)
+    if (!import.meta.env.DEV && name === 'precision') return this.replaceHash('#/train')
     this.moreOpen = false
     this.teardown()
-    if (name !== 'drill') this.timed = undefined
     const first = this.signedOut && name !== 'welcome' && !(await db.games.count())
     // The sample run is not carried into the player's own puzzles
     if (this.sample && !first) this.newRun([])
@@ -231,16 +260,16 @@ export class Ctrl {
     else if (name === 'spar' && arg) await this.openSpar(arg)
     // Train opens on the board while puzzles are due. Its overview stays
     // open at #/train/day, and after a run that has just ended.
-    else if (pageOf(name) === 'train' && arg !== 'day' && !this.sessionDone && (await dueToday()).remaining) return location.replace('#/drill')
+    else if (pageOf(name) === 'train' && arg !== 'day' && !this.sessionDone && (await dueToday()).remaining) return this.replaceHash('#/drill')
     else this.screen = pageOf(name)
-    if (this.screen === 'precision' && this.precisionMarks === undefined) this.precisionMarks = loadMarks()
+    if (this.screen !== 'drill') this.drillFromMaia = undefined
+    if (import.meta.env.DEV && this.screen === 'precision') await this.loadPrecision()
     this.redraw()
     window.scrollTo(0, 0)
     await this.refresh(true)
   }
 
   go(screen: Screen | Moved, arg?: string) {
-    this.depth++
     const hash = `#/${screen}${arg ? `/${encodeURIComponent(arg)}` : ''}`
     if (location.hash === hash) this.route()
     else location.hash = hash
@@ -250,6 +279,7 @@ export class Ctrl {
   back(fallback: Screen | Moved = 'train') {
     if (this.depth > 0) {
       this.depth--
+      this.goingBack++
       history.back()
     } else this.go(fallback)
   }
@@ -258,10 +288,9 @@ export class Ctrl {
     // A puzzle left before any try goes back to the front of its run, so
     // coming back to the board, or pressing Train on it, shows it again
     if (this.drill && !this.answered && !this.drill.failed) this.queueLeft = this.queue.unshift(this.drill.puzzle.id)
+    for (const d of this.drills) d.destroy()
     this.drill?.destroy()
     this.drill = undefined
-    this.countdown?.destroy()
-    this.countdown = undefined
     this.replay?.destroy()
     this.replay = undefined
     this.gameView?.destroy()
@@ -309,18 +338,21 @@ export class Ctrl {
     const version = [games, analyzed, puzzles, reviews, journal, practice, repertoire, openings, this.profile?.band, this.profile?.repertoire?.join(), this.profile?.repertoireStudy?.id, this.openingsTouched, new Date().toDateString()].join('|')
     const key = `${this.screen}:${version}`
     if (key !== this.loadedKey) {
-      const all = ['games', 'settings', 'train', 'drill', 'openings', 'play'].includes(this.screen) ? await db.games.toArray() : []
+      const needGames = ['games', 'train', 'openings', 'play'].includes(this.screen)
+      const all = needGames ? await db.games.toArray() : []
       const done = all.filter(g => g.analyzedAt !== undefined)
-      // Settings shows the puzzle performance from the same read, and the
-      // line over the day's puzzles the week
-      if (this.screen === 'train' || this.screen === 'settings' || this.screen === 'drill') await this.loadToday()
-      if (this.screen === 'train') this.maiaStart = startEstimate(this.profile?.ratings, all)
-      if (this.screen === 'games') await this.loadGames(all, done)
-      if (this.screen === 'games' || this.screen === 'drill') this.timeProfiles = timeProfiles(all)
+      if (needGames) {
+        this.maiaStart = startEstimate(this.profile?.ratings, all)
+        this.gamesCacheKey = this.gamesKey(games, analyzed)
+      }
+      if (this.screen === 'train') await this.loadToday()
+      if (this.screen === 'games') {
+        await this.loadGames(all, done)
+        this.timeProfiles = timeProfiles(all)
+      }
       if (this.screen === 'play') {
         this.playStarts = ownStarts(all)
         this.maiaGames = all.filter(g => g.site === 'maia')
-        this.maiaStart = startEstimate(this.profile?.ratings, all)
       }
       if (this.screen === 'openings') {
         this.gamesOpenings = gamesOpenings(all)
@@ -330,7 +362,7 @@ export class Ctrl {
       if (this.screen !== 'welcome' && !this.sample) await this.loadDue()
     }
     // Streaks change without the count changing, and the list is small
-    if (this.screen === 'conversion' || this.screen === 'defense' || this.screen === 'practice') {
+    if (this.screen === 'practice') {
       this.practiceList = await db.practice.toArray()
       const from = await db.games.bulkGet([...new Set(this.practiceList.map(p => p.gameId))])
       this.practiceGames = new Map(from.filter(g => g !== undefined).map(g => [g.id, g]))
@@ -339,35 +371,31 @@ export class Ctrl {
     this.redraw()
   }
 
+  private gamesKey(games: number, analyzed: number): string {
+    const r = this.profile?.ratings
+    return `${games}|${analyzed}|${r?.blitz ?? ''}|${r?.rapid ?? ''}|${r?.classical ?? ''}`
+  }
+
   private async loadToday() {
     const now = new Date()
     const journal = await db.journal.toArray()
-    const snaps = (await db.liPuzzle.toArray()).sort((a, b) => a.week.localeCompare(b.week))
-    const [prev, last] = [snaps.at(-2), snaps.at(-1)]
     this.today = {
       streak: streak(journal),
       weeks: weeklyZeroHang(journal, now),
-      puzzlePerf: last && { now: last.global.performance, delta: prev && last.global.performance - prev.global.performance },
     }
   }
 
   private async loadDue() {
     const now = new Date()
     const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
-    const [day, open, practice, own, openingsDone] = await Promise.all([
+    const [day, open, practice, openingsDone] = await Promise.all([
       dueToday(now),
       openingsDue(now),
       db.practice.toArray(),
-      db.puzzles.filter(p => p.source !== 'lichess').toArray(),
       db.openingCards.filter(c => !!c.card.last_review && +new Date(c.card.last_review) >= startOfDay).count(),
     ])
-    const stops = new Map<string, number>()
-    for (const p of own) stops.set(p.gameId, (stops.get(p.gameId) ?? 0) + 1)
-    const games = (await db.games.bulkGet([...stops.keys()])).filter((g): g is Game => g?.analyzedAt !== undefined)
-    const game = games.sort((a, b) => b.playedAt - a.playedAt)[0]
-    const latest = game && { game, stops: stops.get(game.id)! }
-    const replayed = !!game && (await db.replaySessions.where('gameId').equals(game.id).count()) > 0
     const openOf = (kind: PracticeKind) => practice.filter(p => p.kind === kind && !p.cleared).length
+    const openPractice = openOf('conversion') + (this.profile?.band === 'beginner' ? 0 : openOf('defense'))
     this.due = {
       game: !!readGame(),
       puzzles: day.remaining,
@@ -375,10 +403,7 @@ export class Ctrl {
       reviews: open.due,
       fresh: open.fresh,
       openingsDone,
-      turning: latest && !replayed ? latest.stops : 0,
-      latest,
-      conversion: openOf('conversion'),
-      defense: this.profile?.band === 'beginner' ? 0 : openOf('defense'),
+      practice: openPractice,
     }
     this.nextUp = nextAction(this.due)
   }
@@ -396,7 +421,6 @@ export class Ctrl {
   // session that just ended may have changed it.
   async goNext() {
     await this.loadDue()
-    const due = this.due!
     switch (this.nextUp!.go) {
       case 'game':
         return this.go('maia')
@@ -408,11 +432,10 @@ export class Ctrl {
         const o = this.openingStats.find(r => r.left)?.opening
         return o ? this.go('learn', `${o.color}:${o.name}`) : this.go('openings')
       }
-      case 'turning':
-        return this.go('replay', due.latest!.game.id)
-      case 'conversion':
-      case 'defense':
-        return this.nextPosition(this.nextUp!.go as PracticeKind)
+      case 'practice':
+        if (await this.nextPosition('conversion')) return
+        if (this.profile?.band !== 'beginner' && (await this.nextPosition('defense'))) return
+        return this.go('practice')
       case 'play':
         return this.startPlay(false)
     }
@@ -663,12 +686,12 @@ export class Ctrl {
   async joinSyncCode(code: string) {
     const key = keyOf(code)
     this.syncCodeError = undefined
-    if (!key) this.syncCodeError = 'That isn’t a sync code. It is 26 letters and digits.'
+    if (!key) this.syncCodeError = "That isn't a sync code. It is 26 letters and digits."
     else {
       try {
         if (!(await syncedRows(key))) this.syncCodeError = 'Nothing is synced under that code. Check it against the other device.'
       } catch {
-        this.syncCodeError = 'Sync isn’t available right now. Try again in a minute.'
+        this.syncCodeError = "Sync isn't available right now. Try again in a minute."
       }
     }
     if (!key || this.syncCodeError) return this.redraw()
@@ -764,7 +787,6 @@ export class Ctrl {
   // --- daily puzzles ---
 
   async startDrill() {
-    this.timed = undefined
     this.newRun((await dueQueue()).puzzles.map(p => p.id))
     this.go('drill')
   }
@@ -774,7 +796,10 @@ export class Ctrl {
     // Back from a game opened off the summary: the run stays over, where a
     // fresh queue would backfill past the day's cap
     if (this.sessionDone) return
-    if (!this.queue.length) this.queue = (await dueQueue()).puzzles.map(p => p.id)
+    if (!this.queue.length) {
+      this.drillFromMaia = undefined
+      this.queue = (await dueQueue()).puzzles.map(p => p.id)
+    }
     await this.nextPuzzle()
   }
 
@@ -790,8 +815,10 @@ export class Ctrl {
   // Nothing of the last run is carried into a new one, the puzzle on the
   // board included
   private newRun(ids: string[]) {
+    for (const d of this.drills) d.destroy()
     this.drill?.destroy()
     this.drill = undefined
+    this.drillFromMaia = undefined
     this.queue = ids
     this.session = []
     this.sessionDone = false
@@ -806,10 +833,11 @@ export class Ctrl {
 
   async next() {
     if (this.notice?.undo) this.notice = undefined
-    this.drill?.destroy()
+    if (this.drill) {
+      if (this.drills.includes(this.drill)) this.drill.suspend()
+      else this.drill.destroy()
+    }
     this.drill = undefined
-    this.countdown?.destroy()
-    this.countdown = undefined
     await this.nextPuzzle()
     this.redraw()
   }
@@ -827,7 +855,7 @@ export class Ctrl {
     }
     this.answered = false
     this.drill = new Drill(puzzle, this.redraw, {
-      record: !this.timed && !sample,
+      record: !sample,
       engine: getEngine(),
       note: sample?.why,
       arrows: sample?.arrows,
@@ -835,7 +863,7 @@ export class Ctrl {
         this.session.push(outcome)
         this.answered = true
         if (sample && (outcome === 'clean' || outcome === 'hinted')) this.ownGames = true
-        if (!this.timed && !sample) void this.countDue()
+        if (!sample) void this.countDue()
         const drill = this.drill
         if (drill) {
           this.drills.push(drill)
@@ -845,21 +873,6 @@ export class Ctrl {
           setTimeout(() => this.drill === drill && this.next(), 700)
       },
     })
-    const timed = this.timed
-    if (timed) this.countdown = new Countdown(timed.limits.get(puzzle.id)!, this.drill, this.redraw, () => timed.outs++)
-  }
-
-  // The player's own puzzles against their think time, from the time
-  // profile on Games or Clock in the More menu
-  async startTimed(from: Screen) {
-    const games = await db.games.toArray()
-    const profiles = timeProfiles(games)
-    if (!profiles.length) return
-    const set = timedSet((await db.puzzles.toArray()).filter(inDeck), new Map(games.map(g => [g.id, g])), profiles, DAILY_CAP)
-    if (!set.length) return void ((this.notice = { text: 'No puzzles from your games yet.' }), this.redraw())
-    this.timed = { from, limits: new Map(set.map(p => [p.id, p.limit])), outs: 0 }
-    this.newRun(set.map(p => p.id))
-    this.go('drill')
   }
 
   // Takes the live puzzle out of the deck for good and moves on. One not
@@ -881,14 +894,15 @@ export class Ctrl {
   retry() {
     const old = this.drill
     if (!this.canRetry || !old) return
-    old.destroy()
+    if (this.drills.includes(old)) old.suspend()
+    else old.destroy()
     this.drill = new Drill(old.puzzle, this.redraw, { ...old.opts, record: false, onFinish: undefined })
     this.redraw()
   }
 
-  // Timed runs grade nothing, and an earlier puzzle is only being looked at
+  // An earlier puzzle is only being looked at
   private get live() {
-    return this.screen === 'drill' && !!this.drill && !this.timed && this.review.viewing === undefined
+    return this.screen === 'drill' && !!this.drill && this.review.viewing === undefined
   }
 
   get canRetry() {
@@ -914,21 +928,28 @@ export class Ctrl {
   }
 
   // Read-only step back through the session's completed puzzles
-  sessionBack() {
-    this.review.back()
+  private switchReview(step: () => void) {
+    const prev = this.displayDrill
+    step()
+    const next = this.displayDrill
+    if (next === prev) return
+    prev?.suspend()
+    if (next?.state === 'view') next.resumeCeval()
     this.redraw()
   }
 
+  sessionBack() {
+    this.switchReview(() => this.review.back())
+  }
+
   sessionForward() {
-    this.review.forward()
-    this.redraw()
+    this.switchReview(() => this.review.forward())
   }
 
   // A missed puzzle from the summary, read-only; Next steps on from it and
   // back to the summary after the last
   viewPuzzle(i: number) {
-    this.review.viewing = i
-    this.redraw()
+    this.switchReview(() => (this.review.viewing = i))
   }
 
   setAutoNext(on: boolean) {
@@ -941,7 +962,7 @@ export class Ctrl {
   // belong to a run of puzzles, and on its summary Space and Enter press Next.
   private onKey(e: KeyboardEvent) {
     if (this.moreOpen && e.key === 'Escape') return this.closeMore()
-    if (e.key === '?' && !['INPUT', 'TEXTAREA'].includes((e.target as Element | null)?.tagName ?? '') && (this.screen === 'drill' || this.screen === 'replay')) return this.toggleKeys()
+    if (e.key === '?' && !isTypingTarget(e) && this.screen === 'drill') return this.toggleKeys()
     if (this.keysOpen && e.key === 'Escape') return this.toggleKeys()
     const action = drillAction(e, (e.target as Element | null)?.tagName)
     // The summary of a run has no puzzle under it, and its Next is the key's
@@ -961,6 +982,8 @@ export class Ctrl {
     else if (action === 'flip') d.flip()
     else if (action === 'hint' && d.hintReady) d.hint()
     else if (over && action === 'why') d.toggleWhy()
+    else if (over && action === 'engine') d.toggleEngine()
+    else if (over && action === 'threat') d.toggleThreat()
     else if (run && over && action === 'next') {
       if (this.review.viewing !== undefined) this.sessionForward()
       else void this.next()
@@ -971,36 +994,20 @@ export class Ctrl {
     e.preventDefault()
   }
 
-  saveWhy(text: string) {
-    if (this.drill?.reviewId !== undefined) saveWhyMissed(this.drill.reviewId, text)
-  }
-
   // --- games, replay, practice ---
 
   private async openGame(id: string) {
     const game = await db.games.get(id)
     if (!game) return void (this.screen = 'games')
     this.screen = 'game'
-    this.gameView = new GameView(game, this.redraw, this.gamePly)
+    this.gameView = new GameView(game, this.redraw, this.gamePly, getEngine())
     this.gamePly = undefined
-    this.gameView.journal = await db.journal.get(id)
     this.gameView.puzzles = await db.puzzles.where('gameId').equals(id).toArray()
   }
 
   openGameAt(id: string, ply: number) {
     this.gamePly = ply
     this.go('game', id)
-  }
-
-  async saveJournal(patch: Partial<Pick<JournalEntry, 'note' | 'confirmed'>>) {
-    const gameId = this.gameView?.game.id ?? this.replay?.game.id
-    if (!gameId) return
-    const entry = await db.journal.get(gameId)
-    if (!entry) return
-    const updated = { ...entry, ...patch, note: patch.note !== undefined ? patch.note.trim() || undefined : entry.note }
-    await db.journal.put(updated)
-    if (this.gameView) this.gameView.journal = updated
-    this.redraw()
   }
 
   private async openReplay(id: string) {
@@ -1038,12 +1045,28 @@ export class Ctrl {
     this.keepPracticeRun = true
   }
 
+  setPracticeFilter(kind: PracticeKind) {
+    this.practiceFilter = kind
+    this.redraw()
+  }
+
+  moreGames() {
+    this.gamesLimit += 25
+    this.redraw()
+  }
+
+  setWelcomeMode(mode?: 'chesscom' | 'sync') {
+    this.welcomeMode = this.welcomeMode === mode ? undefined : mode
+    this.redraw()
+  }
+
   // The next open position of a kind after the one on screen
-  async nextPosition(kind: PracticeKind) {
+  async nextPosition(kind: PracticeKind): Promise<boolean> {
     const p = nextOpen(await db.practice.toArray(), kind, this.run?.practice.id)
-    if (!p) return
+    if (!p) return false
     this.chainPractice()
     this.go('practice', p.id)
+    return true
   }
 
   async retryPractice() {
@@ -1168,9 +1191,9 @@ export class Ctrl {
   }
 
   // A session of just these puzzles on the daily drill screen
-  solvePuzzles(ids: string[]) {
-    this.timed = undefined
+  solvePuzzles(ids: string[], gameId?: string) {
     this.newRun([...ids])
+    this.drillFromMaia = gameId ?? true
     this.go('drill')
   }
 
@@ -1202,7 +1225,7 @@ export class Ctrl {
     const game = await db.games.get(gameId)
     const stops = (await db.puzzles.where('gameId').equals(gameId).toArray()).sort((a, b) => a.ply - b.ply)
     if (!game || !stops.length) return
-    this.notice = { text: 'Creating the study…' }
+    this.notice = { text: 'Creating the study...' }
     this.redraw()
     try {
       const href = await sendToStudy(game, stops, this.auth.token)
@@ -1305,16 +1328,28 @@ export class Ctrl {
     this.go(this.auth ? 'train' : 'welcome')
   }
 
-  // The menu's counts are read when it opens, since any screen can open it
+  // The menu's counts are cached on game counts, so opening More doesn't
+  // rescan the games table when nothing has changed
   async toggleMore() {
     this.moreOpen = !this.moreOpen
     this.redraw()
     if (!this.moreOpen) return
-    const all = await db.games.toArray()
-    this.timeProfiles = timeProfiles(all)
-    this.maiaStart = startEstimate(this.profile?.ratings, all)
-    await this.loadDue()
-    this.redraw()
+    const [games, analyzed] = await Promise.all([db.games.count(), db.games.where('analyzedAt').above(0).count()])
+    const key = this.gamesKey(games, analyzed)
+    let changed = false
+    if (key !== this.gamesCacheKey) {
+      const all = await db.games.toArray()
+      this.counts.games = games
+      this.counts.analyzed = analyzed
+      this.maiaStart = startEstimate(this.profile?.ratings, all)
+      this.gamesCacheKey = key
+      changed = true
+    }
+    if (!this.due || changed) {
+      await this.loadDue()
+      changed = true
+    }
+    if (changed) this.redraw()
   }
 
   toggleKeys() {
@@ -1332,27 +1367,36 @@ export class Ctrl {
     this.redraw()
   }
 
-  // --- human precision pass ---
+  // --- human precision pass (dev only) ---
+
+  private async loadPrecision() {
+    if (!import.meta.env.DEV) return
+    if (!this.precisionMod) this.precisionMod = await import('./precision')
+    if (this.precisionMarks === undefined) this.precisionMarks = this.precisionMod.loadMarks()
+  }
 
   precisionMark(id: string, mark: Mark) {
-    const marks = { ...(this.precisionMarks ?? loadMarks()) }
+    if (!import.meta.env.DEV || !this.precisionMod) return
+    const marks = { ...(this.precisionMarks ?? this.precisionMod.loadMarks()) }
     if (marks[id] === mark) delete marks[id] // the same verdict again clears it
     else marks[id] = mark
     this.precisionMarks = marks
-    saveMarks(marks)
+    this.precisionMod.saveMarks(marks)
     this.redraw()
   }
 
   precisionReset() {
+    if (!import.meta.env.DEV || !this.precisionMod) return
     if (!confirm('Clear every mark and start the pass over?')) return
     this.precisionMarks = {}
-    saveMarks({})
+    this.precisionMod.saveMarks({})
     this.precisionIndex = 0
     this.redraw()
   }
 
   precisionExport() {
-    const data = exportMarks(corpus, this.precisionMarks ?? {})
+    if (!import.meta.env.DEV || !this.precisionMod) return
+    const data = this.precisionMod.exportMarks(this.precisionMod.corpus, this.precisionMarks ?? {})
     const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }))
     const a = document.createElement('a')
     a.href = url
@@ -1377,5 +1421,19 @@ function writeFlag(key: string, on: boolean) {
     localStorage.setItem(key, on ? '1' : '0')
   } catch {
     // not saved; fine
+  }
+}
+
+function readDepth(): number | undefined {
+  const d = (history.state as { lidrillDepth?: unknown } | null)?.lidrillDepth
+  return typeof d === 'number' ? d : undefined
+}
+
+function stampDepth(depth: number) {
+  try {
+    const base = history.state && typeof history.state === 'object' ? history.state : {}
+    history.replaceState({ ...base, lidrillDepth: depth }, '')
+  } catch {
+    // restricted environment; fine
   }
 }

@@ -114,7 +114,7 @@ def test_wipe():
 
 def test_jobs_not_exposed_and_json_roundtrip():
     # data with unicode + nested structures survives the round trip
-    data = {"note": "héllo ✓", "nested": {"a": [1, 2, None]}}
+    data = {"note": "h\u00e9llo \u2713", "nested": {"a": [1, 2, None]}}
     push("player_01", [{"table": "journal", "id": "g", "updatedAt": 1, "data": data}])
     row = CLIENT.get("/u/player_01/pull", params={"since": 0}, **KEY).json()["rows"][0]
     assert row["data"] == data

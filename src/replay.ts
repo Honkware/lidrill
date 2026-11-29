@@ -84,6 +84,7 @@ export class Replay {
     const stop = this.state === 'between' ? this.stops[this.stopIndex - 1] : undefined
     this.drill?.destroy()
     this.drill = undefined
+    this.cg?.setAutoShapes([])
     if (stop) this.show(stop.ply)
     if (!this.current) {
       // No stops left: the score is what matters, not the rest of the game
@@ -105,6 +106,7 @@ export class Replay {
     const last = this.game.moves[ply - 1]
     const pos = Chess.default()
     for (const m of this.game.moves.slice(0, ply)) pos.play(parseUci(m.uci)!)
+    this.cg?.setAutoShapes([])
     this.cg?.set({
       fen: this.fens[ply],
       lastMove: last ? ([last.uci.slice(0, 2), last.uci.slice(2, 4)] as Key[]) : undefined,

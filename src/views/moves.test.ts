@@ -20,7 +20,7 @@ describe('evalText', () => {
 })
 
 describe('score', () => {
-  it('writes the result from White’s side whichever colour the player had', () => {
+  it("writes the result from White's side whichever colour the player had", () => {
     expect([score('win', 'white'), score('win', 'black'), score('loss', 'black'), score('draw', 'black')]).toEqual(['1-0', '0-1', '1-0', '½-½'])
   })
 })

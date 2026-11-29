@@ -361,7 +361,7 @@ export function cleanText(s: unknown, max = 64): string | undefined {
     .normalize('NFKC')
     // oxlint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁩﻿]/g, '')
-    .replace(/[^\p{L}\p{N} '’\-,.:()/&]/gu, '')
+    .replace(/[^\p{L}\p{N} '\u2019\-,.:()/&]/gu, '')
     .trim()
     .slice(0, max)
   return t || undefined

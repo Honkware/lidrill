@@ -71,7 +71,7 @@ beforeEach(async () => {
 afterEach(() => vi.useRealTimers())
 
 describe('Turning Points consistency point', () => {
-  it('each stop reconciles its packet against the game’s stored eval line', async () => {
+  it("each stop reconciles its packet against the game's stored eval line", async () => {
     const replay = new Replay(game, [stop], () => {})
     const el = document.createElement('div')
     document.body.appendChild(el)
@@ -95,4 +95,24 @@ describe('Turning Points consistency point', () => {
     replay.destroy()
     el.remove()
   })
+
+  it('clears board autoShapes when continuing past a stop', async () => {
+    const replay = new Replay(game, [stop], () => {})
+    const el = document.createElement('div')
+    document.body.appendChild(el)
+    replay.mount(el)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(replay.state).toBe('stop')
+
+    const cg = (replay as unknown as { cg: { setAutoShapes: (s: unknown[]) => void } }).cg
+    const spy = vi.spyOn(cg, 'setAutoShapes')
+    replay.drill!.viewSolution()
+    await vi.waitFor(() => expect(replay.state).toBe('between'))
+
+    replay.continue()
+    expect(spy).toHaveBeenCalledWith([])
+    replay.destroy()
+    el.remove()
+  })
 })
+

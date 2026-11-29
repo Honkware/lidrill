@@ -7,7 +7,7 @@ import type { Ctrl } from '../ctrl'
 import { el } from '../el'
 import { corpus, summarize, type Mark, type PrecisionClaim } from '../precision'
 import { checkColor } from '../checkColor'
-import { button, card, label, pct, segmented } from './ui'
+import { button, card, icon, label, pct, segmented } from './ui'
 
 // The human precision pass: the reviewer reads each claim from
 // the gate corpus over its position and marks it right, wrong, or "cannot
@@ -99,14 +99,14 @@ function claimCard(ctrl: Ctrl): VNode {
     ]),
     // Under the snapshot, where a phone has the width for all three
     el('div', 'mt-3', [segmented('Mark', MARKS, mark, m => ctrl.precisionMark(claim.id, m))]),
-    el('div', 'mt-4 flex items-center justify-between border-t border-raised pt-3', [
-      button('← Previous', () => go(-1), 'quiet', i === 0),
+    el('div', 'mt-4 flex items-center justify-between border-t border-line pt-3', [
+      button([icon('prev', 16), 'Previous'], () => go(-1), 'quiet', i === 0),
       el('div', 'flex gap-1', corpus.claims.map((c, j) => el('span', 'size-2 rounded-sm', { class: { 'bg-accent': marks[c.id] === 'right', 'bg-bad': marks[c.id] === 'wrong', 'bg-warn': marks[c.id] === 'unknown', 'bg-raised': !marks[c.id], 'ring-1': j === i, 'ring-fg': j === i } }))),
-      button('Next →', () => go(1), 'quiet', i === corpus.claims.length - 1),
+      button(['Next', icon('next', 16)], () => go(1), 'quiet', i === corpus.claims.length - 1),
     ]),
   ])
 }
 
 export function precisionView(ctrl: Ctrl): VNode {
-  return el('div', 'mx-auto max-w-xl space-y-4', [el('h1', 'font-display text-2xl', 'Claim review'), summaryCard(ctrl), claimCard(ctrl)])
+  return el('div', 'mx-auto max-w-xl space-y-4', [el('h1', 'font-display text-2xl tracking-tight', 'Claim review'), summaryCard(ctrl), claimCard(ctrl)])
 }

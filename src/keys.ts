@@ -3,7 +3,7 @@
 // ones for a run of puzzles: Space or Enter for the next, h for the hint,
 // w for "Why?", b to bury and r to try the puzzle again.
 
-export type DrillAction = 'next' | 'hint' | 'why' | 'bury' | 'retry' | 'back' | 'forward' | 'first' | 'last' | 'flip'
+export type DrillAction = 'next' | 'hint' | 'why' | 'bury' | 'retry' | 'back' | 'forward' | 'first' | 'last' | 'flip' | 'engine' | 'threat'
 
 export const DRILL_KEYS: Record<string, DrillAction> = {
   ' ': 'next',
@@ -20,6 +20,8 @@ export const DRILL_KEYS: Record<string, DrillAction> = {
   home: 'first',
   end: 'last',
   f: 'flip',
+  l: 'engine',
+  x: 'threat',
 }
 
 // The keys worth showing, in the order a puzzle uses them
@@ -29,6 +31,8 @@ export const KEY_HELP: [string, string][] = [
   ['W', 'Why?'],
   ['R', 'Retry'],
   ['B', 'Bury'],
+  ['L', 'Toggle engine'],
+  ['X', 'Show threat'],
   ['← →', 'Step through the line'],
   ['F', 'Flip the board'],
   ['?', 'Show or hide these'],
@@ -36,6 +40,11 @@ export const KEY_HELP: [string, string][] = [
 
 const FIELDS = ['INPUT', 'TEXTAREA', 'SELECT']
 const PRESSED = ['BUTTON', 'A', 'SUMMARY']
+
+export function isTypingTarget(e: KeyboardEvent): boolean {
+  const tag = (e.target as Element | null)?.tagName
+  return !!tag && FIELDS.includes(tag)
+}
 
 type Key = Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'defaultPrevented'>
 

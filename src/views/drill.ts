@@ -1,23 +1,21 @@
 import type { VNode } from 'snabbdom'
 import type { Ctrl } from '../ctrl'
-import { coachLine } from '../coach'
 import { runProgress, type Drill, type Outcome } from '../drill'
 import { el } from '../el'
 import type { BoardLink, Segment } from '../server/render'
 import { KEY_HELP } from '../keys'
+import { cevalBox, evalBar, treeView, wheelBoard } from './analysis'
 import { board, boardScreen, btnClass, button, errorLine, icon, jumps, loading, runBar, type Mark } from './ui'
 import { drillGameLine } from '../server/surface'
 import { summary } from './summary'
-import { countdownBar } from './time'
 import { ownGamesCard } from './welcome'
 
 export function drillView(ctrl: Ctrl): VNode {
   if (ctrl.sample) return sampleView(ctrl)
-  const timed = ctrl.timed
+  const maia = ctrl.drillFromMaia
   const top = {
-    title: timed ? 'Move under a clock' : "Today's puzzles",
-    back: () => (timed ? ctrl.go(timed.from) : ctrl.go('train', 'day')),
-    note: timed ? undefined : coachLine({ due: ctrl.due?.puzzles ?? 0, week: ctrl.today?.weeks.at(-1), time: ctrl.timeProfiles[0] }),
+    title: maia ? 'From your Maia game' : "Today's puzzles",
+    back: () => (typeof maia === 'string' ? ctrl.go('game', maia) : maia ? ctrl.back('maia') : ctrl.go('train', 'day')),
   }
   return run(ctrl, top, [])
 }
@@ -37,10 +35,16 @@ function run(ctrl: Ctrl, top: { title: string; back?: () => void; action?: VNode
   // The summary keeps the last puzzle's board, under its own key since that
   // puzzle's board was destroyed when it ended
   if (ctrl.sessionDone && last && ctrl.review.viewing === undefined)
-    return boardScreen({ ...top, hero: true, board: board(`done:${last.key}`, e => last.mount(e)), side: [sessionSummary(ctrl), ...after] })
+    return boardScreen({ ...top, hero: true, board: board(`done:${last.key}`, e => last.mount(e, false)), side: [sessionSummary(ctrl), ...after] })
   const d = ctrl.displayDrill
   if (!d) return loading()
-  return boardScreen({ ...top, hero: true, board: boardWithWheel(d), controls: puzzleJumps(d), side: [sessionRow(ctrl), countdownBar(ctrl), side(ctrl, d), ...after] })
+  const bar = d.state === 'view' && d.ceval.enabled ? evalBar(d.ceval.lines[0]?.eval, d.orientation === 'black') : null
+  const b = wheelBoard(
+    board(d.key, e => d.mount(e)),
+    () => d.state === 'view',
+    delta => d.go(d.cursor + delta),
+  )
+  return boardScreen({ ...top, hero: true, evalBar: bar, board: b, controls: puzzleJumps(d), side: [sessionRow(ctrl), side(ctrl, d), ...after] })
 }
 
 const markOf = (o?: Outcome): Mark => (o === 'clean' ? 'good' : o === 'hinted' ? 'warn' : o ? 'bad' : undefined)
@@ -52,9 +56,7 @@ function sessionSummary(ctrl: Ctrl): VNode {
   return summary(ctrl, {
     score: `${solved} / ${out.length}`,
     marks: out.map(markOf),
-    counts: ctrl.timed
-      ? [['Solved', solved], ['Out of time', ctrl.timed.outs]]
-      : [['Clean', count('clean')], ['Hint', count('hinted')], ['Missed', out.length - solved]],
+    counts: [['Clean', count('clean')], ['Hint', count('hinted')], ['Missed', out.length - solved]],
     missed: ctrl.drills.flatMap((d, i) =>
       d.outcome === 'missed' || d.outcome === 'shown' ? [{ text: puzzleName(d), move: d.sanAt(d.puzzle.solution[0]), open: () => ctrl.viewPuzzle(i) }] : [],
     ),
@@ -95,22 +97,6 @@ function sessionRow(ctrl: Ctrl): VNode {
   ])
 }
 
-// Mouse wheel over the board steps through the moves once the puzzle is over
-function boardWithWheel(d: Drill): VNode {
-  const b = board(d.key, e => d.mount(e))
-  b.data = {
-    ...b.data,
-    on: {
-      wheel: (e: WheelEvent) => {
-        if (d.state !== 'view' || e.ctrlKey) return
-        e.preventDefault()
-        d.go(d.cursor + (e.deltaY > 0 ? 1 : -1))
-      },
-    },
-  }
-  return b
-}
-
 export function drillContext(d: Drill): VNode | null {
   const p = d.puzzle
   if (p.source === 'lichess')
@@ -127,26 +113,39 @@ export function drillContext(d: Drill): VNode | null {
   ])
 }
 
-const feedbackBox = (tone: 'good' | 'bad' | 'plain', title: string, text?: string | VNode | null, extra?: VNode | null) =>
-  el('div', 'rounded-xl bg-surface p-4', { class: { 'border-l-4': tone !== 'plain', 'border-accent': tone === 'good', 'border-bad': tone === 'bad' } }, [
+const statusDot = (tone: 'good' | 'bad' | 'plain') =>
+  tone === 'plain'
+    ? null
+    : el('span', 'mt-1.5 size-2.5 shrink-0 rounded-full', { class: { 'bg-accent': tone === 'good', 'bg-bad': tone === 'bad' } })
+
+const statusHeader = (tone: 'good' | 'bad' | 'plain', title: string, text?: string | VNode | null, extra?: VNode | null) =>
+  el('div', 'p-3.5 sm:p-4', [
     el('div', 'flex items-start justify-between gap-3', [
-      el('p', 'font-display text-xl', { class: { 'text-accent': tone === 'good', 'text-bad': tone === 'bad' } }, title),
+      el('div', 'flex min-w-0 items-start gap-2.5', [
+        statusDot(tone),
+        el('div', 'min-w-0', [
+          el('p', 'font-display text-lg leading-snug tracking-tight', { class: { 'text-accent': tone === 'good', 'text-bad': tone === 'bad' } }, title),
+          text ? el('p', 'mt-0.5 text-sm text-dim', [text]) : null,
+        ]),
+      ]),
       extra ?? null,
     ]),
-    text ? el('p', 'mt-1 text-sm text-dim', [text]) : null,
   ])
+
+const feedbackBox = (tone: 'good' | 'bad' | 'plain', title: string, text?: string | VNode | null, extra?: VNode | null) =>
+  el('div', 'rail', [statusHeader(tone, title, text, extra)])
 
 function playing(d: Drill): VNode {
   const hold = !!d.puzzle.alternatives
   const box =
     d.feedback === 'fail'
-      ? feedbackBox('bad', '✗ Not the move', `${d.misses.length > 1 ? `Tried ${d.misses.join(', ')}. ` : ''}Try something else.`)
+      ? feedbackBox('bad', 'Not the move', `${d.misses.length > 1 ? `Tried ${d.misses.join(', ')}. ` : ''}Try something else.`)
       : d.feedback === 'good'
-        ? feedbackBox('good', '✓ Best move')
+        ? feedbackBox('good', 'Best move')
         : feedbackBox(
             'plain',
             hold ? `Find a move that holds for ${d.color}` : `Find the best move for ${d.color}`,
-            hold && d.step === 0 ? `Your move in the game lost material. ${d.puzzle.alternatives!.length} moves would have kept the position.` : null,
+            hold && d.step === 0 ? `${d.puzzle.alternatives!.length} moves hold.` : null,
           )
   // The slot stays reserved before the hint is earned (invisible keeps the
   // box, so the reveal shifts nothing)
@@ -183,31 +182,6 @@ const TITLES = {
   missed: ['bad', 'Not solved'],
   shown: ['bad', 'Not solved'],
 } as const
-
-// The line from the puzzle position on: ✓ for moves the player found,
-// greyed for the shown solution, plain for free play afterwards
-function moveLine(d: Drill): VNode {
-  const items: VNode[] = []
-  d.nodes.forEach((n, i) => {
-    if (!n.san || i < d.start) return
-    items.push(
-      // A move in the line, sized like the cells of the move list
-      el(
-        'button',
-        'rounded px-2 py-1 text-sm',
-        {
-          attrs: { type: 'button' },
-          class: { 'bg-raised': d.cursor === i, 'text-accent': !!n.mark, 'text-dim': !!n.solution || i === d.start },
-          on: { click: () => d.go(i) },
-        },
-        `${n.san}${n.mark ? ' ✓' : ''}`,
-      ),
-    )
-  })
-  if (d.misses.length) items.push(el('span', 'px-2 text-sm text-bad', `✗ ${d.misses.join(', ')}`))
-  if (d.evalText) items.push(el('span', 'ml-auto px-2 text-xs tabular-nums text-dim', { attrs: { title: 'Stockfish, on this device' } }, d.evalText))
-  return el('div', 'flex flex-wrap items-center gap-1', items)
-}
 
 // Under the board once the puzzle is over, to step through its line
 export const puzzleJumps = (d: Drill) => (d.state === 'playing' ? null : jumps(d.cursor, d.start, d.nodes.length - 1, i => d.go(i)))
@@ -263,14 +237,14 @@ function whyPart(d: Drill): VNode | null {
   if (!w || !d.showWhy) return null
   if (w.loading) {
     const [done, total] = w.progress ?? [0, 0]
-    return el('p', 'mt-3 animate-pulse text-sm text-dim', total ? `Checking with Stockfish, ${done} of ${total}…` : 'Explaining…')
+    return el('p', 'mt-3 animate-pulse text-sm text-dim', total ? `Checking with Stockfish, ${done} of ${total}...` : 'Explaining...')
   }
   if (w.error) return errorLine(w.error, 'mt-3')
   const slot = (name: string) => w.slots?.find(s => s.slot === name)?.segments ?? []
   const nextTime = slot('nextTime')
   // A sample's own text is the one slot
   const para = (name: string, classes = '') => (slot(name).length ? el('p', classes, linked(d, slot(name))) : null)
-  return el('div', 'mt-3 space-y-2 border-t border-raised pt-3 text-sm', [
+  return el('div', 'panel-reveal mt-3 space-y-2 border-t border-line pt-3 text-sm', [
     para('whatHappened'),
     para('why'),
     para('pattern', 'text-dim'),
@@ -278,37 +252,31 @@ function whyPart(d: Drill): VNode | null {
     // A sample's text is written by hand, so there is nothing to report
     d.canFlagWhy
       ? d.whyFlagged
-        ? el('p', 'text-xs text-dim', 'Reported. It goes on the list of explanations to fix.')
-        : el('button', 'text-xs text-dim underline decoration-dotted underline-offset-2', { attrs: { type: 'button', title: 'Report this explanation as wrong or unclear' }, on: { click: () => d.flagWhy() } }, 'Report this explanation')
+        ? el('p', 'text-xs text-dim', 'Reported.')
+        : el('button', 'text-xs text-dim underline decoration-dotted underline-offset-2 transition-colors hover:text-fg', { attrs: { type: 'button', title: 'Report this explanation as wrong or unclear' }, on: { click: () => d.flagWhy() } }, 'Report this explanation')
       : null,
   ])
 }
 
-// Puts the explanation inside the result card
-function whyCard(box: VNode, why: VNode | null): VNode {
-  if (why) box.children = [...(box.children ?? []), why]
-  return box
-}
-
-// Over: one card with the result, the answer, the game move and "Why?";
-// one card with the line and Stockfish's view
+// Over: one docked rail with status header, optional Why?, engine lines, and move tree
 export function puzzleSide(d: Drill, after: (VNode | null)[]): VNode {
   if (d.state === 'playing') return playing(d)
   const p = d.puzzle
   const [tone, title] = TITLES[d.outcome ?? 'clean']
   const answer = p.alternatives ? `${d.holdingSans.join(' or ')} held.` : d.outcome === 'clean' ? '' : `The move was ${d.sanAt(p.solution[0])}.`
-  // The game move's cost is contrast-frame language - it belongs on
-  // a miss, never on an affirm frame (best/also-good). The solve frame the
-  // Why? card uses is the server's membership of the solving move; the card
-  // mirrors it (the found move against the puzzle's own solutions)
   const affirmed = !!d.solvedMove && (p.solution[0] === d.solvedMove || !!p.alternatives?.includes(d.solvedMove))
-  // The cost words come from the shared validated surface, never
-  // composed here; an unmeasurable swing omits the clause
   const game = p.played && !affirmed ? (drillGameLine({ san: d.sanAt(p.played) }, p.swingCp) ?? '') : ''
   const why = el('button', btnClass('plain', 'sm'), { attrs: { type: 'button', title: 'Why? (W)', 'aria-expanded': String(d.showWhy) }, on: { click: () => d.toggleWhy() } }, 'Why?')
+  const header = statusHeader(tone, title, `${answer}${game}`.trim() || null, why)
+  const whyNode = whyPart(d)
+  if (whyNode) header.children = [...(header.children ?? []), whyNode]
+  const rail = el('div', 'rail divide-y divide-line', [
+    header,
+    cevalBox(d.ceval, ucis => d.playLine(ucis.slice(0, 1))),
+    treeView(d.root, d.path, { onJump: path => d.goPath(path), startPath: d.startPath, misses: d.misses }),
+  ])
   return el('div', 'space-y-3', [
-    whyCard(feedbackBox(tone, title, `${answer}${game}`.trim() || null, why), whyPart(d)),
-    el('div', 'rounded-xl bg-surface p-2', [moveLine(d)]),
+    rail,
     ...after,
     drillContext(d),
   ])
@@ -320,7 +288,7 @@ export function puzzleSide(d: Drill, after: (VNode | null)[]): VNode {
 function tools(ctrl: Ctrl, d: Drill): VNode {
   const tool = (name: string, title: string, onClick: () => void) => el('button', btnClass('quiet', 'sm'), { attrs: { type: 'button', title }, on: { click: onClick } }, name)
   const items = [
-    d.state === 'view' && d.game ? tool('Spar vs Maia', 'Play on from this position against Maia', () => ctrl.sparFrom(d)) : null,
+    d.state === 'view' && d.game ? tool('Play vs Maia', 'Play on from this position against Maia', () => ctrl.sparFrom(d)) : null,
     ctrl.canRetry ? tool('Retry', 'Try this puzzle again (R)', () => ctrl.retry()) : null,
     ctrl.canBury ? tool('Bury', 'Take this puzzle out of the deck (B)', () => void ctrl.bury()) : null,
     // A phone has no keys to list
@@ -331,7 +299,7 @@ function tools(ctrl: Ctrl, d: Drill): VNode {
     ctrl.keysOpen
       ? el(
           'dl',
-          'grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-xl bg-surface p-4 text-sm max-sm:hidden',
+          'panel-reveal grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-lg border border-line bg-surface p-3.5 text-sm max-sm:hidden',
           KEY_HELP.flatMap(([key, does]) => [el('dt', 'font-mono text-xs text-dim', key), el('dd', '', does)]),
         )
       : null,
@@ -345,26 +313,7 @@ function side(ctrl: Ctrl, d: Drill): VNode {
     el('div', 'primary-action grid bg-bg py-2', [
       el('button', btnClass(), { attrs: { type: 'button', title: 'Space or Enter' }, on: { click: reviewing ? () => ctrl.sessionForward() : () => void ctrl.next() } }, reviewing ? 'Next' : ctrl.queueLeft ? 'Continue' : 'Done'),
     ]),
-    el('div', 'flex flex-wrap items-center justify-between gap-2', [
-      reviewing
-        ? el('p', 'text-sm text-dim', ctrl.sample ? 'Earlier puzzle.' : 'Earlier puzzle, already graded.')
-        : el('label', 'flex items-center gap-2 text-sm text-dim', [
-            el('input', 'size-4 accent-accent', { attrs: { type: 'checkbox' }, props: { checked: ctrl.autoNext }, on: { change: e => ctrl.setAutoNext((e.target as HTMLInputElement).checked) } }),
-            'Auto-continue after a solve',
-          ]),
-      d.failed && d.puzzle.source !== 'lichess' && !reviewing && !ctrl.timed && !ctrl.sample ? noteToggle(ctrl) : null,
-    ]),
+    reviewing ? el('p', 'text-sm text-dim', 'Earlier puzzle') : null,
     tools(ctrl, d),
-  ])
-}
-
-// "Why did you miss it?" folded away until wanted
-function noteToggle(ctrl: Ctrl): VNode {
-  return el('details', 'w-full text-sm', [
-    el('summary', 'cursor-pointer py-1 text-dim', 'Note why you missed it'),
-    el('textarea', 'mt-2 block w-full rounded-lg bg-raised px-3 py-2', {
-      attrs: { rows: 2, placeholder: "e.g. didn't check his checks" },
-      on: { change: e => ctrl.saveWhy((e.target as HTMLTextAreaElement).value) },
-    }),
   ])
 }

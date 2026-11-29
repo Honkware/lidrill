@@ -40,7 +40,7 @@ export async function fetchPolicy(moves: string[], level: number, fetchFn: typeo
     res = await ask()
   }
   const body = (await res.json().catch(() => ({}))) as { moves?: Reply[]; error?: string }
-  if (!res.ok || !body.moves) throw new Error(body.error ?? 'Maia isn’t available right now.')
+  if (!res.ok || !body.moves) throw new Error(body.error ?? "Maia isn't available right now.")
   return body.moves
 }
 

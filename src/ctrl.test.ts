@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Ctrl } from './ctrl'
 import { db, type Puzzle } from './db'
 import type { Drill } from './drill'
-import { saveProfile } from './pipeline'
+import { getEngine, saveProfile, whileExplaining } from './pipeline'
 import { SAMPLES } from './samples'
 
 // What a visitor with nothing stored gets: a puzzle to play at once, from
@@ -141,8 +141,10 @@ describe('with an account', () => {
 
   it('still opens every page by its old address', async () => {
     await db.puzzles.put(due)
-    for (const name of ['play', 'games', 'settings', 'precision', 'openings', 'conversion', 'defense']) expect(await land(`#/${name}`)).toEqual([name, `#/${name}`])
+    for (const name of ['play', 'games', 'settings', 'precision', 'openings', 'practice']) expect(await land(`#/${name}`)).toEqual([name, `#/${name}`])
     expect(await land('#/review')).toEqual(['games', '#/games'])
+    expect(await land('#/conversion')).toEqual(['practice', '#/practice'])
+    expect(await land('#/defense')).toEqual(['practice', '#/practice'])
   })
 
   it('pressing Train on the board keeps the puzzle that was on it', async () => {
@@ -193,4 +195,344 @@ describe('with an account', () => {
     await db.puzzles.put({ ...due, buried: true })
     expect(await land('#/train')).toEqual(['train', '#/train'])
   })
+
+  it('tracks navigation depth across hashchange links and calls history.back() on back()', async () => {
+    location.hash = '#/games'
+    const ctrl = new Ctrl(() => {})
+    await vi.waitFor(() => expect(ctrl.ready).toBe(true))
+    const backSpy = vi.spyOn(history, 'back').mockImplementation(() => {})
+    // Simulate clicking an <a href="#/settings"> link directly
+    location.hash = '#/settings'
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    await vi.waitFor(() => expect(ctrl.screen).toBe('settings'))
+    ctrl.back('train')
+    expect(backSpy).toHaveBeenCalledTimes(1)
+    // A second back() when depth is 0 falls back to go('train')
+    ctrl.back('train')
+    expect(backSpy).toHaveBeenCalledTimes(1)
+    expect(location.hash).toBe('#/train')
+  })
+
+  it('records Maia origin on solvePuzzles and clears it on startDrill', async () => {
+    await db.puzzles.put(due)
+    location.hash = '#/play'
+    const ctrl = new Ctrl(() => {})
+    await vi.waitFor(() => expect(ctrl.ready).toBe(true))
+    ctrl.solvePuzzles([due.id], 'maia:1')
+    expect(ctrl.drillFromMaia).toBe('maia:1')
+    await ctrl.startDrill()
+    expect(ctrl.drillFromMaia).toBeUndefined()
+  })
+
+  it('caches games scan in toggleMore and invalidates when games change', async () => {
+    location.hash = '#/train/day'
+    const ctrl = new Ctrl(() => {})
+    await vi.waitFor(() => expect(ctrl.ready).toBe(true))
+    const toArray = vi.spyOn(db.games, 'toArray')
+    await ctrl.toggleMore()
+    expect(toArray).not.toHaveBeenCalled()
+    await ctrl.toggleMore() // close
+    await db.games.add({ id: 'lichess:g1', site: 'lichess', url: '', pgn: '', color: 'white', result: 'win', rating: 1500, speed: 'rapid', eco: '', opening: '', playedAt: 1, moves: [], termination: '' })
+    await ctrl.toggleMore()
+    expect(toArray).toHaveBeenCalledTimes(1)
+    expect(ctrl.counts.games).toBe(1)
+  })
+
+  it('only toggles ? key help on drill screen and not inside inputs', async () => {
+    location.hash = '#/games'
+    const ctrl = new Ctrl(() => {})
+    await vi.waitFor(() => expect(ctrl.ready).toBe(true))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '?' }))
+    expect(ctrl.keysOpen).toBe(false)
+    await db.puzzles.put(due)
+    await ctrl.startDrill()
+    await vi.waitFor(() => expect(ctrl.screen).toBe('drill'))
+    const select = document.createElement('select')
+    document.body.append(select)
+    select.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true }))
+    expect(ctrl.keysOpen).toBe(false)
+    select.remove()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '?' }))
+    expect(ctrl.keysOpen).toBe(true)
+  })
+
+  it('clears drillFromMaia when leaving drill and returning to daily puzzles', async () => {
+    await db.puzzles.put(due)
+    location.hash = '#/play'
+    const ctrl = new Ctrl(() => {})
+    await vi.waitFor(() => expect(ctrl.ready).toBe(true))
+    ctrl.solvePuzzles([due.id], 'maia:1')
+    await vi.waitFor(() => expect([ctrl.screen, ctrl.drill?.puzzle.id]).toEqual(['drill', due.id]))
+    expect(ctrl.drillFromMaia).toBe('maia:1')
+    ctrl.drill!.viewSolution()
+    await vi.waitFor(() => expect(ctrl.answered).toBe(true))
+    location.hash = '#/games'
+    await vi.waitFor(() => expect(ctrl.screen).toBe('games'))
+    expect(ctrl.drillFromMaia).toBeUndefined()
+    await db.puzzles.put({ ...due, id: 'p:2', gameId: 'lichess:other' })
+    location.hash = '#/train'
+    await vi.waitFor(() => expect([ctrl.screen, ctrl.drill?.puzzle.id]).toEqual(['drill', 'p:2']))
+    expect(ctrl.drillFromMaia).toBeUndefined()
+  })
+
+  it('keeps depth accurate on rapid double back() before async hashchange fires', async () => {
+    location.hash = '#/train/day'
+    const ctrl = new Ctrl(() => {})
+    await vi.waitFor(() => expect(ctrl.ready).toBe(true))
+    location.hash = '#/games'
+    await vi.waitFor(() => expect(ctrl.screen).toBe('games'))
+    location.hash = '#/settings'
+    await vi.waitFor(() => expect(ctrl.screen).toBe('settings'))
+
+    const pending: (() => void)[] = []
+    const targets = ['#/games', '#/train/day']
+    const backSpy = vi.spyOn(history, 'back').mockImplementation(() => {
+      const target = targets.shift()!
+      pending.push(() => {
+        location.hash = target
+        window.dispatchEvent(new HashChangeEvent('hashchange'))
+      })
+    })
+
+    ctrl.back('play')
+    ctrl.back('play')
+    expect(backSpy).toHaveBeenCalledTimes(2)
+    while (pending.length) pending.shift()!()
+    await vi.waitFor(() => expect(ctrl.screen).toBe('train'))
+
+    ctrl.back('play')
+    expect(backSpy).toHaveBeenCalledTimes(2)
+    expect(location.hash).toBe('#/play')
+  })
+
+  it('resets depth on native browser Back button via history.state', async () => {
+    location.hash = '#/train/day'
+    const ctrl = new Ctrl(() => {})
+    await vi.waitFor(() => expect(ctrl.ready).toBe(true))
+    location.hash = '#/games'
+    await vi.waitFor(() => expect(ctrl.screen).toBe('games'))
+
+    history.back()
+    await vi.waitFor(() => expect([location.hash, ctrl.screen]).toEqual(['#/train/day', 'train']))
+
+    const backSpy = vi.spyOn(history, 'back').mockImplementation(() => {})
+    ctrl.back('settings')
+    expect(backSpy).not.toHaveBeenCalled()
+    expect(location.hash).toBe('#/settings')
+  })
+
+  it('SessionReview pauses/resumes Ceval preserving onExplaining, ignores no-op back, and stops all drills on teardown/newRun', async () => {
+    localStorage.setItem('lidrill.ceval', '1')
+    const calls: { fen: string; stopped: boolean; emit: (lines: { eval: { cp: number }; pv: string[]; depth: number; multipv: number }[], depth: number) => void }[] = []
+    vi.spyOn(getEngine(), 'stream').mockImplementation((fen, _opts, onUpdate) => {
+      const entry = { fen, stopped: false, emit: onUpdate }
+      if (fen === due.fen) calls.push(entry)
+      return { stop: () => { entry.stopped = true } }
+    })
+
+    await db.puzzles.bulkPut([due, { ...due, id: 'p:2' }, { ...due, id: 'p:3' }])
+    location.hash = ''
+    const ctrl = new Ctrl(() => {})
+    await vi.waitFor(() => expect(ctrl.drill).toBeDefined())
+
+    // Complete first two puzzles so ctrl.drills has [d0, d1] and live is d2 (playing)
+    ctrl.drill!.viewSolution()
+    await vi.waitFor(() => expect(ctrl.answered).toBe(true))
+    await ctrl.next()
+    ctrl.drill!.viewSolution()
+    await vi.waitFor(() => expect(ctrl.answered).toBe(true))
+    await ctrl.next()
+    expect(ctrl.drills).toHaveLength(2)
+    expect(ctrl.drill!.state).toBe('playing')
+    // Suspended drills should have their streams stopped
+    expect(calls.every(c => c.stopped)).toBe(true)
+
+    // Step back to d1 then d0
+    ctrl.sessionBack()
+    expect(ctrl.displayDrill).toBe(ctrl.drills[1])
+    const d1Stream = calls.at(-1)!
+    expect(d1Stream.stopped).toBe(false)
+
+    ctrl.sessionBack()
+    expect(ctrl.displayDrill).toBe(ctrl.drills[0])
+    expect(d1Stream.stopped).toBe(true)
+    const d0Stream = calls.at(-1)!
+    expect(d0Stream.stopped).toBe(false)
+    d0Stream.emit([{ eval: { cp: 450 }, pv: ['c4f7'], depth: 16, multipv: 1 }], 16)
+    expect(ctrl.drills[0].ceval.depth).toBe(16)
+
+    // No-op sessionBack at index 0 must not restart Ceval or wipe lines/depth
+    const callsBeforeNoop = calls.length
+    ctrl.sessionBack()
+    expect(calls).toHaveLength(callsBeforeNoop)
+    expect(d0Stream.stopped).toBe(false)
+    expect(ctrl.drills[0].ceval.depth).toBe(16)
+    expect(ctrl.drills[0].ceval.lines).toHaveLength(1)
+
+    // whileExplaining still pauses and resumes d0 after next() + SessionReview switch
+    let paused = false
+    await whileExplaining(async () => {
+      paused = d0Stream.stopped
+    })
+    expect(paused).toBe(true)
+    expect(calls.at(-1)!.stopped).toBe(false)
+
+    // Navigating away from #/drill (teardown) stops Ceval on all stored drills
+    location.hash = '#/games'
+    await vi.waitFor(() => expect(ctrl.screen).toBe('games'))
+    expect(calls.every(c => c.stopped)).toBe(true)
+    expect(ctrl.drills.every(d => !d.ceval.searching)).toBe(true)
+
+    // After teardown, whileExplaining does not revive torn-down drills
+    const callsAfterTeardown = calls.length
+    await whileExplaining(async () => {})
+    expect(calls).toHaveLength(callsAfterTeardown)
+
+    // Starting a new run also destroys all stored drills cleanly
+    await ctrl.startDrill()
+    await vi.waitFor(() => expect(ctrl.screen).toBe('drill'))
+    expect(ctrl.drills).toHaveLength(0)
+  })
+
+  it('rapid SessionReview switch does not wake off-screen drill Ceval after mount microtask drains', async () => {
+    localStorage.setItem('lidrill.ceval', '1')
+    const calls: { fen: string; stopped: boolean }[] = []
+    vi.spyOn(getEngine(), 'stream').mockImplementation(fen => {
+      const entry = { fen, stopped: false }
+      calls.push(entry)
+      return { stop: () => { entry.stopped = true } }
+    })
+
+    await db.puzzles.bulkPut([due, { ...due, id: 'p:2' }, { ...due, id: 'p:3' }])
+    location.hash = ''
+    const ctrl = new Ctrl(() => {})
+    await vi.waitFor(() => expect(ctrl.drill).toBeDefined())
+
+    // Complete first two puzzles so ctrl.drills has [d0, d1] and live is d2 (playing)
+    ctrl.drill!.viewSolution()
+    await vi.waitFor(() => expect(ctrl.answered).toBe(true))
+    await ctrl.next()
+    ctrl.drill!.viewSolution()
+    await vi.waitFor(() => expect(ctrl.answered).toBe(true))
+    await ctrl.next()
+
+    const [d0, d1] = ctrl.drills
+    const el1 = document.createElement('div')
+    const el0 = document.createElement('div')
+    document.body.append(el1, el0)
+    try {
+      // Rapid d2 -> d1 (mount schedules loaded.then) -> d0 before microtasks drain
+      ctrl.sessionBack()
+      expect(ctrl.displayDrill).toBe(d1)
+      d1.mount(el1)
+      const d1Stream = calls.at(-1)!
+      expect(d1Stream.stopped).toBe(false)
+
+      ctrl.sessionBack()
+      expect(ctrl.displayDrill).toBe(d0)
+      d0.mount(el0)
+      expect(d1Stream.stopped).toBe(true)
+      const d0Stream = calls.at(-1)!
+      expect(d0Stream.stopped).toBe(false)
+      const callsBeforeFlush = calls.length
+
+      // Flush microtasks from d1.mount() and d0.mount()
+      await Promise.resolve()
+      await Promise.resolve()
+
+      expect(calls).toHaveLength(callsBeforeFlush)
+      expect(d1.ceval.searching).toBe(false)
+      expect(d1Stream.stopped).toBe(true)
+      expect(d0.ceval.searching).toBe(true)
+      expect(d0Stream.stopped).toBe(false)
+    } finally {
+      el1.remove()
+      el0.remove()
+    }
+  })
+
+  it('SessionReview back/forward and remount preserves live playing drill across mid-puzzle, revert, and pending reply', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const flushTimers = async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+      await new Promise(r => setImmediate(r))
+    }
+    const hosts: HTMLDivElement[] = []
+    const mountNew = (d: Drill) => {
+      const el = document.createElement('div')
+      document.body.append(el)
+      hosts.push(el)
+      d.mount(el)
+    }
+    try {
+      await db.puzzles.bulkPut([due, { ...due, id: 'p:2' }, { ...due, id: 'p:3' }, { ...due, id: 'p:4' }])
+      location.hash = ''
+      const ctrl = new Ctrl(() => {})
+      await vi.waitFor(() => expect(ctrl.drill).toBeDefined())
+
+      // Complete first puzzle so sessionBack() can step to d0
+      ctrl.drill!.viewSolution()
+      await vi.waitFor(() => expect(ctrl.answered).toBe(true))
+      await ctrl.next()
+
+      // Scenario 1: mid-puzzle (step 2, cursor 2)
+      const d1 = ctrl.drill!
+      mountNew(d1)
+      await flushTimers()
+      expect(d1.move('c4', 'f7')).toBe(true)
+      await flushTimers()
+      expect([d1.step, d1.cursor, d1.atTip, d1.yourTurn]).toEqual([2, 2, true, true])
+
+      ctrl.sessionBack()
+      ctrl.sessionForward()
+      mountNew(d1)
+      await Promise.resolve()
+      await Promise.resolve()
+      expect([d1.state, d1.step, d1.cursor, d1.atTip, d1.yourTurn]).toEqual(['playing', 2, 2, true, true])
+      expect(d1.move('c3', 'd5')).toBe(true)
+      await flushTimers()
+      await vi.waitFor(() => expect(ctrl.answered).toBe(true))
+      await ctrl.next()
+
+      // Scenario 2: suspended during miss() revert
+      const d2 = ctrl.drill!
+      mountNew(d2)
+      await flushTimers()
+      expect(d2.move('e1', 'd1')).toBe(true)
+      expect(d2.move('c4', 'f7')).toBe(false)
+
+      ctrl.sessionBack()
+      ctrl.sessionForward()
+      mountNew(d2)
+      await Promise.resolve()
+      await Promise.resolve()
+      expect([d2.state, d2.yourTurn]).toEqual(['playing', true])
+      expect(d2.move('c4', 'f7')).toBe(true)
+      await flushTimers()
+      expect(d2.move('c3', 'd5')).toBe(true)
+      await flushTimers()
+      await vi.waitFor(() => expect(ctrl.answered).toBe(true))
+      await ctrl.next()
+
+      // Scenario 3: suspended while opponent reply timer is pending (step 1)
+      const d3 = ctrl.drill!
+      mountNew(d3)
+      await flushTimers()
+      expect(d3.move('c4', 'f7')).toBe(true)
+      expect([d3.step, d3.cursor, d3.yourTurn]).toEqual([1, 1, false])
+
+      ctrl.sessionBack()
+      ctrl.sessionForward()
+      mountNew(d3)
+      await flushTimers()
+      expect([d3.state, d3.step, d3.cursor, d3.yourTurn]).toEqual(['playing', 2, 2, true])
+      expect(d3.move('c3', 'd5')).toBe(true)
+      await flushTimers()
+      await vi.waitFor(() => expect(ctrl.answered).toBe(true))
+    } finally {
+      for (const el of hosts) el.remove()
+      vi.useRealTimers()
+    }
+  })
 })
+

@@ -46,7 +46,7 @@ export const normalize = (t: string) => t.normalize('NFKC').replace(/[​-‏‪
 
 // Latin-1 printable plus typographic punctuation; anything else (Greek Nu
 // for N, figurines) is a violation. Refs are masked first.
-const CHARSET = /^[ -~ -ÿ‘’“”–-…]*$/
+const CHARSET = /^[ -~\u00a0-\u00ff\u2018\u2019\u201c\u201d\u2013-\u2026]*$/
 const mask = (t: string) => t.replace(REF, '§')
 
 // Chess notation outside a ref: SAN shapes (also foreign piece letters),
@@ -55,7 +55,7 @@ const NOTATION: [RegExp, string][] = [
   [/\b[KQRBNSLTDCP]?[a-h]?[1-8]?x?[a-h][1-8](=?[QRBNSLTD])?[+#]?(?![\w])/, 'a move or square'],
   [/\b[a-h][1-8][a-h][1-8][qrbn]?\b/i, 'a UCI move'],
   [/\b[0O]-[0O](-[0O])?\b/, 'castling'],
-  [/[♔-♟]/, 'a figurine'],
+  [/[\u2654-\u265f]/, 'a figurine'],
   [/\d/, 'a number'],
 ]
 
@@ -265,7 +265,7 @@ export function validateSlots(out: unknown, p: Packet, frame: FrameContext = MIS
         if (!LINE_REF.test(a) || !LINE_REF.test(b)) continue
         if (adjacentInLine(a, b, p)) continue
         const between = sent.slice(matches[i]!.index + matches[i]![0].length, matches[i + 1]!.index)
-        if (/\.{2,}|…/.test(between)) continue
+        if (/\.{2,}|\u2026/.test(between)) continue
         v.push(`${s.slot}: ${a} and ${b} are not consecutive plies - mark the gap with "..." or only list adjacent moves ("${sent.trim()}")`)
       }
     }

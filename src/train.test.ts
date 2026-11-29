@@ -156,14 +156,14 @@ describe('dueToday (home count)', () => {
     expect(late.doneToday).toBe(DAILY_CAP)
   })
 
-  it('next day, yesterday’s work no longer subtracts', async () => {
+  it("next day, yesterday's work no longer subtracts", async () => {
     const ps = Array.from({ length: DAILY_CAP + 10 }, () => puzzle('hang'))
     await db.puzzles.bulkPut(ps)
     for (const p of ps.slice(0, 4)) await recordAttempt(p, true, now)
     const tomorrow = new Date(+now + 86400e3)
     const { remaining, doneToday } = await dueToday(tomorrow)
     expect(doneToday).toBe(0)
-    // Yesterday’s 4 are not subtracted today; the fresh supply means the
+    // Yesterday's 4 are not subtracted today; the fresh supply means the
     // count resets to the full daily target either way
     expect(remaining).toBe(DAILY_CAP)
   })
@@ -185,7 +185,7 @@ describe('a buried puzzle', () => {
     expect((await dueQueue(now)).puzzles.map(p => p.id)).toEqual([b.id])
     expect((await dueToday(now)).remaining).toBe(1)
     await bury(b.id)
-    const due = { game: false, puzzles: (await dueToday(now)).remaining, reviews: 0, fresh: 0, turning: 0, conversion: 0, defense: 0 }
+    const due = { game: false, puzzles: (await dueToday(now)).remaining, reviews: 0, fresh: 0, practice: 0 }
     expect(nextAction(due).go).toBe('play')
   })
 

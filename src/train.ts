@@ -122,8 +122,3 @@ export async function recordAttempt(puzzle: Puzzle, solved: boolean, now = new D
 
 // What the stats count as solved
 export const cleanSolve = (r: Review) => r.solved && !r.hinted
-
-export async function saveWhyMissed(reviewId: number, text: string): Promise<void> {
-  await db.reviews.update(reviewId, { whyMissed: text.trim() || undefined })
-  await queueSyncRow('reviews', reviewId)
-}

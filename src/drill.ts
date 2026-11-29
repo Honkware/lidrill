@@ -7,14 +7,15 @@ import { chessgroundDests } from 'chessops/compat'
 import { makeFen, parseFen } from 'chessops/fen'
 import { makeSan } from 'chessops/san'
 import { parseSquare, parseUci } from 'chessops/util'
+import { Ceval } from './analysis/ceval'
 import type { Engine } from './analysis/engine'
+import { addMove, lastPath, makeRoot, nodeAt, nodesAlong, type AnalysisNode, type Path } from './analysis/tree'
 import { checkColor } from './checkColor'
 import { db, type Game, type Puzzle } from './db'
 import { CERT_RUN_VERSION, contextFor, explain, EXPLAIN_VERSION } from './explain'
 import { whyShapes, type WhyStored } from './puzzles/whyShapes'
 import { renderSlot, type BoardLink, type Segment } from './server/render'
 import type { Packet, SlotName } from './server/packet'
-import { pawns } from './format'
 import { recordAttempt } from './train'
 import { landSound, sound } from './sound'
 
@@ -116,6 +117,17 @@ const SOLUTION_BUTTON_MS = 4000
 
 let made = 0
 
+function fenPly(fen: string): number {
+  const setup = parseFen(fen)
+  if (setup.isErr) return 0
+  const pos = Chess.fromSetup(setup.value)
+  return pos.isOk ? (pos.value.fullmoves - 1) * 2 + (pos.value.turn === 'black' ? 1 : 0) : 0
+}
+
+function pathEquals(a: Path, b: Path): boolean {
+  return a.length === b.length && a.every((id, i) => id === b[i])
+}
+
 export class Drill {
   readonly key: string // a new board for every go at a puzzle
   state: DrillState = 'playing'
@@ -130,10 +142,10 @@ export class Drill {
   misses: string[] = [] // SAN of wrong tries
   firstTry?: string // UCI of the first wrong try at the first move, for "Why?"
   solvedMove?: string // UCI of the first-ply move that solved the puzzle - it selects the explanation frame
-  nodes: Node[]
-  cursor = 0
-  start = 0 // index of the puzzle position in nodes
-  evalText?: string
+  root: AnalysisNode
+  path: Path = []
+  startPath: Path = []
+  readonly ceval: Ceval
   game?: Game
   reviewId?: number
   flipped = false
@@ -143,8 +155,11 @@ export class Drill {
   readonly opts: DrillOptions
   private cg?: Api
   private owned = false
+  private destroyed = false
+  private started = false
   private timers: ReturnType<typeof setTimeout>[] = []
-  private evalFor = ''
+  private replyTimer?: ReturnType<typeof setTimeout>
+  private cevalFen?: string
   private recorded = false
   private reverting = false // a wrong move is on the board for a moment
   private redraw: () => void
@@ -156,7 +171,11 @@ export class Drill {
     this.key = `${puzzle.id}#${++made}`
     this.redraw = redraw
     this.opts = opts
-    this.nodes = [{ fen: puzzle.fen }]
+    this.root = makeRoot(puzzle.fen, fenPly(puzzle.fen))
+    this.ceval = new Ceval(opts.engine, () => {
+      this.syncShapes()
+      this.redraw()
+    })
     const game = puzzle.gameId
       ? db.games.get(puzzle.gameId).then(g => {
           this.game = g
@@ -188,14 +207,44 @@ export class Drill {
       before = this.puzzle.before
       uci = this.puzzle.lastMove
     }
-    if (!before && this.puzzle.lastMove) this.nodes[0].uci = this.puzzle.lastMove // highlight only
+    if (!before && this.puzzle.lastMove) this.root.uci = this.puzzle.lastMove // highlight only
     if (!before || !uci) return
-    this.nodes = [{ fen: before }, { fen: this.puzzle.fen, uci, san: this.san(before, uci) }]
-    this.start = 1
+    this.root = makeRoot(before, fenPly(before))
+    const added = addMove(this.root, [], uci)
+    if (added) {
+      this.startPath = added.path
+    } else {
+      this.root.children.push({ id: uci, ply: this.root.ply + 1, fen: this.puzzle.fen, uci, san: this.san(before, uci), children: [] })
+      this.startPath = [uci]
+    }
+  }
+
+  get start(): number {
+    return this.startPath.length
+  }
+
+  get cursor(): number {
+    return this.path.length
+  }
+
+  get node(): AnalysisNode {
+    return nodeAt(this.root, this.path) ?? this.root
+  }
+
+  private get branchPath(): Path {
+    return lastPath(this.root, this.path)
+  }
+
+  get nodes(): Node[] {
+    return nodesAlong(this.root, this.branchPath)
   }
 
   get color(): 'white' | 'black' {
     return this.posAt(this.start).turn
+  }
+
+  get orientation(): 'white' | 'black' {
+    return this.flipped ? (this.color === 'white' ? 'black' : 'white') : this.color
   }
 
   private posAt(i: number): Chess {
@@ -216,41 +265,84 @@ export class Drill {
     return (this.puzzle.alternatives ?? []).map(uci => this.sanAt(uci))
   }
 
-  mount(el: HTMLElement) {
-    this.useBoard(Chessground(el, { coordinates: true, premovable: { enabled: false } }), true)
+  mount(el: HTMLElement, analyze = true) {
+    this.useBoard(Chessground(el, { coordinates: true, premovable: { enabled: false } }), true, analyze)
   }
 
   // Take over a board that's already on screen (Turning Points replays the
   // game on it first). The drill only destroys boards it created.
-  useBoard(cg: Api, owned = false) {
+  useBoard(cg: Api, owned = false, analyze = true) {
+    this.destroyed = false
     this.cg = cg
     this.owned = owned
     cg.set({ events: { move: (orig, dest) => void this.move(orig, dest) } })
     this.loaded.then(() => {
-      // Turning Points arrives with the board already at the puzzle position
-      this.cursor = owned ? 0 : this.start
+      if (this.destroyed || this.cg !== cg) return
+      if (this.state === 'view') {
+        if (owned) cg.set({ animation: { enabled: false } })
+        this.sync(analyze)
+        if (owned) cg.set({ animation: { enabled: true } })
+        this.redraw()
+        return
+      }
+      if (!this.started) {
+        // Turning Points arrives with the board already at the puzzle position
+        this.path = owned ? [] : [...this.startPath]
+      }
       // A new board holds the starting position, and the pieces would slide
       // from there to the puzzle's
       if (owned) cg.set({ animation: { enabled: false } })
-      this.sync()
+      this.sync(analyze)
       if (owned) cg.set({ animation: { enabled: true } })
-      if (this.cursor < this.start)
+      if (!this.started) {
+        if (this.cursor < this.start) {
+          this.later(() => {
+            this.started = true
+            this.land(this.start) // the opponent's last move animates in
+            this.go(this.start)
+          }, INTRO_MS)
+        } else {
+          this.started = true
+        }
+      } else if (this.step < this.puzzle.solution.length && this.posAt(this.nodes.length - 1).turn !== this.color) {
+        this.scheduleReply()
+      }
+      if (!this.canViewSolution)
         this.later(() => {
-          this.land(this.start) // the opponent's last move animates in
-          this.go(this.start)
-        }, INTRO_MS)
-      this.later(() => {
-        this.canViewSolution = true
-        this.redraw()
-      }, SOLUTION_BUTTON_MS)
+          this.canViewSolution = true
+          this.redraw()
+        }, SOLUTION_BUTTON_MS)
       this.redraw()
     })
   }
 
-  destroy() {
-    this.timers.forEach(clearTimeout)
+  // Detach from the screen while keeping the drill available for SessionReview
+  suspend() {
+    this.clearTimers()
     clearTimeout(this.previewTimer)
+    this.reverting = false
+    this.pauseCeval()
     if (this.owned) this.cg?.destroy()
+    this.cg = undefined
+  }
+
+  destroy() {
+    this.destroyed = true
+    this.clearTimers()
+    clearTimeout(this.previewTimer)
+    this.reverting = false
+    this.stopCeval()
+    if (this.owned) this.cg?.destroy()
+    this.cg = undefined
+  }
+
+  private clearTimers() {
+    this.timers.forEach(clearTimeout)
+    this.timers = []
+    if (this.replyTimer !== undefined) {
+      clearTimeout(this.replyTimer)
+      this.replyTimer = undefined
+    }
   }
 
   private later(f: () => void, ms: number) {
@@ -267,25 +359,75 @@ export class Drill {
     return this.state === 'playing' && this.atTip && this.cursor >= this.start && this.posAt(this.cursor).turn === this.color
   }
 
-  // The arrows of "Why?", drawn on the puzzle position only. They are up
-  // while "Why?" is open, and without it after a miss or a viewed solution.
-  // Auto shapes, so the player's own drawings stay.
+  // Arrows in view mode: "Why?" takes priority at the puzzle start when open
+  // or after a miss/shown solution; live engine arrows show elsewhere.
   get shapes(): DrawShape[] {
+    if (this.state !== 'view') return []
     const wanted = this.showWhy || this.outcome === 'missed' || this.outcome === 'shown'
-    if (this.state !== 'view' || !wanted || this.cursor !== this.start) return []
-    return this.opts.arrows ?? whyShapes(this.puzzle, this.stored, this.firstTry ?? this.puzzle.played)
+    if (wanted && pathEquals(this.path, this.startPath)) {
+      return this.opts.arrows ?? whyShapes(this.puzzle, this.stored, this.firstTry ?? this.puzzle.played)
+    }
+    return this.ceval.shapes(this.posAt(this.cursor))
   }
 
-  private sync() {
+  syncShapes() {
+    if (this.previewing) return
+    this.cg?.setAutoShapes(this.shapes)
+  }
+
+  startCeval() {
+    if (this.state !== 'view') return
+    const fen = this.node.fen
+    if (this.cevalFen === fen) return
+    this.cevalFen = fen
+    this.ceval.setPosition(fen)
+  }
+
+  pauseCeval() {
+    this.ceval.pause()
+  }
+
+  resumeCeval() {
+    if (this.state !== 'view') return
+    const fen = this.node.fen
+    if (this.cevalFen === fen) {
+      this.ceval.resume()
+      return
+    }
+    this.cevalFen = fen
+    this.ceval.setPosition(fen)
+    this.ceval.resume()
+  }
+
+  stopCeval() {
+    this.cevalFen = undefined
+    this.ceval.stop()
+  }
+
+  toggleEngine() {
+    if (this.state !== 'view') return
+    this.ceval.toggleEnabled()
+    this.syncShapes()
+    this.redraw()
+  }
+
+  toggleThreat() {
+    if (this.state !== 'view') return
+    this.ceval.toggleThreat()
+    this.syncShapes()
+    this.redraw()
+  }
+
+  private sync(analyze = true) {
     this.previewing = undefined
     this.cg?.setAutoShapes(this.shapes)
-    const node = this.nodes[this.cursor]
+    const node = this.node
     const pos = this.posAt(this.cursor)
     const playable = this.state === 'view' || (this.yourTurn && !this.reverting)
     const hint = this.showHint && this.state === 'playing' ? this.puzzle.solution[this.step]?.slice(0, 2) : undefined
     this.cg?.set({
       fen: node.fen,
-      orientation: this.flipped ? (this.color === 'white' ? 'black' : 'white') : this.color,
+      orientation: this.orientation,
       turnColor: pos.turn,
       check: checkColor(pos),
       lastMove: node.uci ? ([node.uci.slice(0, 2), node.uci.slice(2, 4)] as Key[]) : undefined,
@@ -295,12 +437,45 @@ export class Drill {
       highlight: { custom: hint ? new Map([[hint as Key, 'hint']]) : new Map() },
     })
     if (hint) this.cg?.selectSquare(hint as Key)
-    if (this.state === 'view') this.evaluate()
+    if (this.state === 'view' && analyze) this.resumeCeval()
   }
 
   go(i: number) {
-    this.cursor = Math.max(0, Math.min(this.nodes.length - 1, i))
+    const branch = this.branchPath
+    const clamped = Math.max(0, Math.min(branch.length, i))
+    this.goPath(branch.slice(0, clamped))
+  }
+
+  goPath(path: Path) {
+    if (!nodeAt(this.root, path)) return
+    if (pathEquals(this.path, path)) {
+      this.previewing = undefined
+      if (this.showHint) {
+        this.showHint = false
+        this.sync()
+      } else {
+        this.syncShapes()
+      }
+      this.redraw()
+      return
+    }
+    this.path = [...path]
     this.showHint = false
+    this.sync()
+    this.redraw()
+  }
+
+  playLine(ucis: string[]) {
+    if (this.state !== 'view' || !ucis.length) return
+    let cur = [...this.path]
+    for (const uci of ucis) {
+      const added = addMove(this.root, cur, uci)
+      if (!added) break
+      cur = added.path
+    }
+    if (pathEquals(cur, this.path)) return
+    this.path = cur
+    this.land(this.cursor)
     this.sync()
     this.redraw()
   }
@@ -326,26 +501,26 @@ export class Drill {
     return true
   }
 
-  private push(uci: string, extra: Partial<Node> = {}): Chess {
-    const pos = this.posAt(this.cursor)
-    const move = parseUci(uci)!
-    const san = makeSan(pos, move)
-    pos.play(move)
-    this.nodes = this.nodes.slice(0, this.cursor + 1)
-    this.nodes.push({ fen: makeFen(pos.toSetup()), uci, san, ...extra })
-    this.cursor = this.nodes.length - 1
-    return pos
+  private push(uci: string, extra: Partial<Pick<AnalysisNode, 'mark' | 'solution'>> = {}): Chess {
+    const added = addMove(this.root, this.path, uci, extra)
+    if (added) {
+      this.path = added.path
+      return Chess.fromSetup(parseFen(added.node.fen).unwrap()).unwrap()
+    }
+    return this.posAt(this.cursor)
   }
 
   private onUci(uci: string) {
     if (this.state === 'view') {
-      // Free play after the puzzle: a new line from here
-      this.push(uci)
+      // Free play after the puzzle: branch without truncating the mainline
+      const added = addMove(this.root, this.path, uci)
+      if (!added) return
+      this.path = added.path
       this.land(this.cursor)
       this.sync()
       return this.redraw()
     }
-    const here = this.nodes[this.cursor].fen
+    const here = this.node.fen
     const expected = this.puzzle.solution[this.step]
     const accepted = this.step === 0 && this.puzzle.alternatives ? this.puzzle.alternatives : [expected]
     const san = this.san(here, uci)
@@ -354,20 +529,29 @@ export class Drill {
     after.play(parseUci(uci)!)
     if (!hit && !after.isCheckmate()) return this.miss(uci, san)
 
+    this.started = true
     this.showHint = false
     const end = this.push(hit ?? uci, { mark: 'good' })
     if (this.step === 0) this.solvedMove ??= hit ?? uci
     this.step++
     sound.good() // the grade: right move
     if (end.isCheckmate() || this.step >= this.puzzle.solution.length) {
-      this.nodes[this.cursor].mark = 'win'
+      this.node.mark = 'win'
       return void this.complete()
     }
     this.feedback = 'good'
     this.sync()
     this.redraw()
-    // The opponent's reply from the solution line
-    this.later(() => {
+    this.scheduleReply()
+  }
+
+  // The opponent's reply from the solution line
+  private scheduleReply() {
+    if (this.replyTimer !== undefined) clearTimeout(this.replyTimer)
+    this.replyTimer = setTimeout(() => {
+      this.replyTimer = undefined
+      if (this.destroyed || this.state !== 'playing' || this.step >= this.puzzle.solution.length || this.posAt(this.nodes.length - 1).turn === this.color) return
+      this.path = this.branchPath
       this.push(this.puzzle.solution[this.step])
       this.step++
       this.land(this.cursor)
@@ -434,8 +618,9 @@ export class Drill {
   viewSolution() {
     if (this.state !== 'playing') return
     this.shown = true
-    this.timers.forEach(clearTimeout)
-    this.cursor = this.nodes.length - 1
+    this.clearTimers()
+    this.reverting = false
+    this.path = this.branchPath
     const from = this.cursor
     while (this.step < this.puzzle.solution.length) {
       const move = parseUci(this.puzzle.solution[this.step])
@@ -452,7 +637,8 @@ export class Drill {
   private async complete() {
     this.state = 'view'
     this.feedback = 'win'
-    this.timers.forEach(clearTimeout)
+    this.clearTimers()
+    this.reverting = false
     this.outcome = this.failed ? 'missed' : this.shown ? 'shown' : this.hinted ? 'hinted' : 'clean'
     this.sync()
     this.redraw()
@@ -541,45 +727,28 @@ export class Drill {
     this.redraw()
     try {
       const ctx = await contextFor(this.puzzle, this.game)
+      if (this.destroyed) return
       const pipeline = await import('./pipeline')
+      if (this.destroyed) return
       const engines = this.opts.certEngines ?? pipeline.getCertEngines()
       const e = await pipeline.whileExplaining(() =>
         explain(this.puzzle, engines, ctx, this.firstTry, (done, total) => {
+          if (this.destroyed) return
           if (this.why?.loading) this.why = { loading: true, progress: [done, total] }
           this.redraw()
         }, this.solvedMove),
       )
+      if (this.destroyed) return
       // The packet may certify a threat the stored runs could not show
       this.stored = { ...this.stored, packet: e.packet }
-      this.cg?.setAutoShapes(this.shapes)
+      this.syncShapes()
       const packet = this.opts.consistency?.(e.packet) ?? e.packet
       this.why = { slots: e.slots.map(s => ({ slot: s.slot, segments: renderSlot(s, packet) })), floor: e.floor }
     } catch (e) {
+      if (this.destroyed) return
       this.why = { error: (e as Error).message }
     }
-    this.redraw()
-  }
-
-  // Stockfish's view of the shown position, once the puzzle is over
-  private async evaluate() {
-    const engine = this.opts.engine
-    const node = this.nodes[this.cursor]
-    if (!engine || this.evalFor === node.fen) return
-    this.evalFor = node.fen
-    const pos = this.posAt(this.cursor)
-    if (pos.isEnd()) {
-      this.evalText = pos.isCheckmate() ? 'Checkmate' : 'Draw'
-      return this.redraw()
-    }
-    this.evalText = '…'
-    this.redraw()
-    const r = await engine.search(node.fen, 14)
-    if (this.evalFor !== node.fen) return
-    const flip = pos.turn === 'black'
-    const cp = r.eval.cp === undefined ? undefined : flip ? -r.eval.cp : r.eval.cp
-    const mate = r.eval.mate === undefined ? undefined : flip ? -r.eval.mate : r.eval.mate
-    const score = mate !== undefined ? `#${mate}` : pawns(cp ?? 0)
-    this.evalText = r.pv[0] ? `${score} · best ${this.san(node.fen, r.pv[0])}` : score
+    if (this.destroyed) return
     this.redraw()
   }
 }

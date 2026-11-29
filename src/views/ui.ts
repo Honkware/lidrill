@@ -3,31 +3,30 @@ import { el } from '../el'
 
 type Kind = 'primary' | 'plain' | 'quiet'
 
-// Every button is 44px high. sm is the same height with smaller text, icon
-// is a 44px square, and fill takes its width from a grid or flex row.
+// 44px touch targets on mobile, tighter desktop heights for secondary/tool/icon buttons.
 const SIZE = {
-  md: 'min-h-11 px-4 text-base',
-  sm: 'min-h-11 px-4 text-sm',
-  icon: 'size-11 shrink-0',
-  fill: 'min-h-11 text-sm',
+  md: 'min-h-11 px-4 text-base sm:min-h-10',
+  sm: 'min-h-11 px-3.5 text-sm sm:min-h-8 sm:px-3',
+  icon: 'size-11 shrink-0 sm:size-9',
+  fill: 'min-h-11 text-sm sm:min-h-9',
 }
 
 const KIND = {
-  primary: 'bg-accent text-bg not-disabled:hover:brightness-110',
-  plain: 'bg-raised not-disabled:hover:brightness-110',
+  primary: 'bg-accent text-bg shadow-xs not-disabled:hover:brightness-110 not-disabled:active:brightness-95',
+  plain: 'border border-line bg-raised not-disabled:hover:brightness-110 not-disabled:active:brightness-95',
   quiet: 'text-dim not-disabled:hover:bg-hover not-disabled:active:bg-press',
 }
 
 // For a button that needs its own attributes, or a label or link drawn as one
 export const btnClass = (kind: Kind = 'primary', size: keyof typeof SIZE = 'md') =>
-  `inline-flex items-center justify-center gap-2 rounded-lg font-medium transition motion-safe:not-disabled:active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 ${SIZE[size]} ${KIND[kind]}`
+  `inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${SIZE[size]} ${KIND[kind]}`
 
 export const button = (label: VNodeChildren, onClick: () => void, kind: Kind = 'primary', disabled = false) =>
   el('button', btnClass(kind), { attrs: { disabled, type: 'button' }, on: { click: onClick } }, label)
 
 // A list whose rows are links or buttons the full width of the row. Inside a
 // card it takes -mx-4 sm:-mx-5 so the rows reach the card's edges.
-export const rowList = (rows: VNode[], extra = '') => el('ul', `divide-y divide-raised ${extra}`, rows)
+export const rowList = (rows: VNode[], extra = '') => el('ul', `divide-y divide-line ${extra}`, rows)
 
 const ROW = 'flex min-h-11 w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-hover focus-visible:-outline-offset-2 active:bg-press sm:px-5'
 
@@ -40,7 +39,7 @@ export const listRow = (to: string | (() => void), children: VNodeChildren) =>
 export function segmented<T extends string>(name: string, opts: [T, string, string?][], current: T | undefined, pick: (v: T) => void): VNode {
   return el(
     'div',
-    'grid auto-cols-fr grid-flow-col gap-[3px] rounded-lg bg-raised p-[3px]',
+    'grid auto-cols-fr grid-flow-col gap-[3px] rounded-lg border border-line bg-raised p-[3px]',
     { attrs: { role: 'group', 'aria-label': name } },
     opts.map(([v, text, spoken]) => {
       const on = v === current
@@ -50,7 +49,7 @@ export function segmented<T extends string>(name: string, opts: [T, string, stri
         'h-11 rounded-md text-xs font-medium tabular-nums transition-colors focus-visible:-outline-offset-2 focus-visible:outline-fg sm:h-9',
         {
           attrs: { type: 'button', 'aria-pressed': String(on), ...(spoken && { 'aria-label': spoken, title: spoken }) },
-          class: { 'bg-accent': on, 'text-bg': on, 'hover:bg-hover': !on, 'active:bg-press': !on },
+          class: { 'bg-accent': on, 'text-bg': on, 'shadow-xs': on, 'hover:bg-hover': !on, 'active:bg-press': !on },
           on: { click: () => pick(v) },
         },
         text,
@@ -59,10 +58,10 @@ export function segmented<T extends string>(name: string, opts: [T, string, stri
   )
 }
 
-export const card = (children: VNodeChildren, extra = '') => el('section', `rounded-xl bg-surface p-4 sm:p-5 ${extra}`, children)
+export const card = (children: VNodeChildren, extra = '') => el('section', `rounded-lg border border-line bg-surface p-4 sm:p-5 ${extra}`, children)
 
 // Until a board screen's data is read
-export const loading = () => el('p', 'p-4 text-dim', { attrs: { role: 'status' } }, 'Loading…')
+export const loading = () => el('p', 'p-4 text-dim', { attrs: { role: 'status' } }, 'Loading...')
 
 // A grey block in the shape of what is loading
 export const loadingBlock = (extra: string) => el('div', `animate-pulse rounded-xl bg-surface ${extra}`)
@@ -100,7 +99,10 @@ export const empty = (text: string) => card([el('p', 'text-dim', text)])
 
 export const label = (text: string) => el('p', 'text-xs font-medium uppercase tracking-wide text-dim', text)
 
-export const pct = (x?: number) => (x === undefined ? '–' : `${Math.round(x * 100)}%`)
+export const pct = (x?: number) => (x === undefined ? '-' : `${Math.round(x * 100)}%`)
+
+export const fact = (name: string, value: string | VNode, bad = false) =>
+  el('div', 'min-w-0', [el('p', 'text-xs text-dim', name), el('p', 'font-medium tabular-nums', { class: { 'text-bad': bad } }, [value])])
 
 export { pawns } from '../format'
 
@@ -128,13 +130,14 @@ const ICONS: Record<string, string> = {
   hint: 'M9 18h6M10 21h4M12 3a6 6 0 00-3.5 10.9c.6.4 1 1.1 1 1.8V16h5v-.3c0-.7.4-1.4 1-1.8A6 6 0 0012 3z',
   external: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5',
   check: 'M4 12l5 5L20 6',
+  close: 'M6 6l12 12M18 6L6 18',
 }
 
 export const icon = (name: string, size = 22) =>
   h(
     'svg',
     {
-      attrs: { viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
+      attrs: { viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.75, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
     },
     [h('path', { attrs: { d: ICONS[name] } })],
   )
@@ -149,7 +152,7 @@ export const board = (key: string, mount: (el: HTMLElement) => void): VNode =>
 const topBar = (title: string, onBack?: () => void, action?: VNode | null) =>
   el('div', 'flex items-center gap-2 px-2 py-2 sm:px-0', [
     onBack ? el('button', btnClass('quiet', 'icon'), { attrs: { 'aria-label': 'Back', type: 'button' }, on: { click: onBack } }, [icon('back')]) : null,
-    el('h1', 'min-w-0 flex-1 truncate font-display text-lg', { class: { 'pl-2': !onBack, 'wide:pl-0': !onBack } }, title),
+    el('h1', 'min-w-0 flex-1 truncate font-display text-lg font-bold tracking-tight', { class: { 'pl-2': !onBack, 'wide:pl-0': !onBack } }, title),
     action ?? null,
   ])
 
@@ -165,23 +168,29 @@ export const boardScreen = (o: {
   action?: VNode | null
   note?: string
   hero?: boolean
+  progress?: VNode | null
+  evalBar?: VNode | null
   board: VNode
   above?: VNode
   below?: VNode
   controls?: VNode | null
   side: VNodeChildren
-}) =>
-  el('div', 'board-screen', { class: { 'with-bars': !!o.above, hero: !!o.hero } }, [
+}) => {
+  const keyed = (v: VNode, key: string): VNode => (v.key !== undefined ? v : { ...v, key, data: { ...v.data, key } })
+  const boardNode = el('div', 'board-wrap', [o.evalBar ? keyed(o.evalBar, 'eval') : null, keyed(o.board, 'board')])
+  const grid = el('div', 'board-screen', { class: { 'with-bars': !!o.above, 'with-eval': !!o.evalBar, hero: !!o.hero } }, [
     el('div', '[grid-area:top]', [topBar(o.title, o.back, o.action), o.note ? el('p', 'px-4 pb-2 text-sm text-dim wide:px-0', o.note) : null]),
-    el('div', '[grid-area:board] short:sticky short:top-0 short:self-start', [o.above ?? null, o.board, o.below ?? null, o.controls ? el('div', 'px-4 pt-3 wide:px-0', [o.controls]) : null]),
+    el('div', '[grid-area:board] short:sticky short:top-0 short:self-start', [o.above ?? null, boardNode, o.below ?? null, o.controls ? el('div', 'px-4 pt-3 wide:px-0', [o.controls]) : null]),
     el('aside', '[grid-area:side] space-y-4 px-4 pb-8 pt-3 wide:px-0 wide:pt-4', o.side),
   ])
+  return o.progress ? el('div', [o.progress, grid]) : grid
+}
 
 // First, previous, next and last move, for the row under the board. A button
 // is disabled where it would not move, as Lichess's are at either end.
 export function jumps(at: number, first: number, last: number, go: (i: number) => void): VNode {
   const jump = (name: string, text: string, to: number) =>
-    el('button', `${btnClass('plain', 'fill')} flex-1`, { attrs: { type: 'button', 'aria-label': text, disabled: to === at }, on: { click: () => go(to) } }, [icon(name)])
+    el('button', `${btnClass('plain', 'fill')} flex-1`, { attrs: { type: 'button', 'aria-label': text, disabled: to === at }, on: { click: () => go(to) } }, [icon(name, 18)])
   return el('div', 'flex gap-2', [
     jump('first', 'First move', first),
     jump('prev', 'Previous move', Math.max(first, at - 1)),
@@ -213,6 +222,12 @@ function svgEl(tag: string, attrs: Record<string, string | number>, children: (V
   return h(tag, { attrs }, children.filter((c): c is VNode | string => c !== null))
 }
 
+export const JUDGMENTS = [
+  ['inaccuracy', 'inaccuracies'],
+  ['mistake', 'mistakes'],
+  ['blunder', 'blunders'],
+] as const
+
 export const judgColor = { inaccuracy: 'text-inaccuracy', mistake: 'text-mistake', blunder: 'text-blunder' } as const
 export const judgMark = { inaccuracy: '?!', mistake: '?', blunder: '??' } as const
 
@@ -220,16 +235,19 @@ export const resultChip = (result: 'win' | 'loss' | 'draw') =>
   el(
     'span',
     'grid size-8 shrink-0 place-items-center rounded-md text-sm font-bold',
-    { class: { 'bg-accent': result === 'win', 'text-bg': result !== 'draw', 'bg-bad': result === 'loss', 'bg-raised': result === 'draw' } },
+    {
+      class: {
+        'bg-accent': result === 'win',
+        'text-bg': result !== 'draw',
+        'bg-bad': result === 'loss',
+        'bg-raised': result === 'draw',
+        'ring-1': result === 'draw',
+        'ring-inset': result === 'draw',
+        'ring-line': result === 'draw',
+      },
+    },
     result === 'win' ? 'W' : result === 'loss' ? 'L' : 'D',
   )
-
-// Swing/cost words now live in src/server/surface.ts (single rendering
-// surface,): the one place a certified swing is phrased outside a
-// packet. Kept as a re-export so older imports stay on the sanctioned path.
-export { costWords as pawnsWorth } from '../server/surface'
-
-export const LEVEL_WORD = { beginner: 'beginner', club: 'club', advanced: 'advanced' } as const
 
 // What counts as a hang at each level, in plain words
 export const HANG_RULE = {

@@ -259,7 +259,7 @@ describe('validator', () => {
     ['UCI move', edit(0, 'You played e1e2 and it cost {ref:swing}.', ['swing'])],
     ['castling with zeros', edit(0, 'You played 0-0 and it cost {ref:swing}.', ['swing'])],
     ['castling with Os', edit(0, 'You played O-O-O and it cost {ref:swing}.', ['swing'])],
-    ['figurine', edit(0, 'You played {ref:played} instead of ♘c7, which cost {ref:swing}.')],
+    ['figurine', edit(0, 'You played {ref:played} instead of \u2658c7, which cost {ref:swing}.')],
     ['Greek Nu homoglyph', edit(0, 'You played {ref:played} instead of Νc7, which cost {ref:swing}.')],
     ['German piece letter', edit(0, 'You played {ref:played} instead of Sc7, which cost {ref:swing}.')],
     ['promotion shape', edit(0, 'You played {ref:played} instead of e8Q, which cost {ref:swing}.')],

@@ -427,7 +427,7 @@ describe('/api/sync/*', () => {
     })
     const res = await syncRequest('/api/sync/state')
     expect(res.status).toBe(502)
-    expect(await res.json()).toEqual({ error: 'Sync isn’t available right now.' })
+    expect(await res.json()).toEqual({ error: "Sync isn't available right now." })
   })
 })
 
@@ -471,7 +471,7 @@ describe('POST /api/maia/move', () => {
     })
     const res = await post('/api/maia/move', game, { proof: null })
     expect(res.status).toBe(502)
-    expect(await res.json()).toEqual({ error: 'Maia isn’t available right now.' })
+    expect(await res.json()).toEqual({ error: "Maia isn't available right now." })
   })
 
   it('takes a page served from 127.0.0.1 as it does one from localhost', async () => {
