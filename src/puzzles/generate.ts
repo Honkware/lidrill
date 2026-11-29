@@ -49,18 +49,24 @@ export interface Candidate {
   before: number // player's eval before the move
 }
 
+const TIME_SCRAMBLE_CS = 500 // 5 seconds in centiseconds
+
 // Player moves that dropped at least the threshold, minus the
-// quality gates that need no engine: the first ten plies, and positions that
-// were already decided either way.
+// quality gates that need no engine: the first ten plies, blitz/bullet moves
+// made with under 5 seconds on the clock, and positions that were already
+// decided either way.
 export function findCandidates(game: Game, swingThresholdCp: number): Candidate[] {
   const pos = Chess.default()
   const out: Candidate[] = []
   let prev: Eval | undefined
+  const fastSpeed = game.speed === 'bullet' || game.speed === 'blitz'
   game.moves.forEach((m, i) => {
     const ply = i + 1
     const mover = ply % 2 === 1 ? 'white' : 'black'
     const fen = makeFen(pos.toSetup())
-    if (mover === game.color && ply > 10 && prev && m.eval && !m.book) {
+    const clockBefore = game.clocks?.[i - 2]
+    const scramble = fastSpeed && clockBefore !== undefined && clockBefore < TIME_SCRAMBLE_CS
+    if (mover === game.color && ply > 10 && prev && m.eval && !m.book && !scramble) {
       const before = povCp(prev, mover)
       const swing = before - povCp(m.eval, mover)
       const decided = Math.abs(before) >= 900 && prev.mate === undefined

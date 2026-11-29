@@ -55,6 +55,16 @@ describe('candidates', () => {
     const decided = [950, 950, 950, 950, 950, 950, 950, 950, 950, 950, 500, 500, 500, 500]
     expect(findCandidates(game(line(decided), 'white'), 300)).toEqual([])
   })
+  it('skips blitz and bullet blunders made with under 5 seconds on the clock', () => {
+    const evals = [20, 20, 20, 20, 20, 20, 20, 20, 20, 20, -330, -330, -330, -330]
+    // ply 11 (index 10) uses white's clock before the move at index 8 (centiseconds)
+    const scrambleClocks = [6000, 6000, 5500, 5500, 5000, 5000, 4500, 4500, 420, 4000, 310, 3900, 250, 3800]
+    const normalClocks = [6000, 6000, 5500, 5500, 5000, 5000, 4500, 4500, 1200, 4000, 900, 3900, 800, 3800]
+    expect(findCandidates(game(line(evals), 'white', { speed: 'blitz', clocks: scrambleClocks }), 300)).toEqual([])
+    expect(findCandidates(game(line(evals), 'white', { speed: 'bullet', clocks: scrambleClocks }), 300)).toEqual([])
+    expect(findCandidates(game(line(evals), 'white', { speed: 'blitz', clocks: normalClocks }), 300).map(x => x.ply)).toEqual([11])
+    expect(findCandidates(game(line(evals), 'white', { speed: 'rapid', clocks: scrambleClocks }), 300).map(x => x.ply)).toEqual([11])
+  })
 })
 
 describe('uniqueness', () => {

@@ -90,6 +90,7 @@ export function runProgress(done: number, left: number, answered: boolean, viewi
 export interface DrillOptions {
   // Daily queue puzzles feed FSRS; Turning Points stops don't
   record: boolean
+  secondLook?: boolean
   source?: 'queue' | 'replay'
   engine?: Engine // evals in view mode
   certEngines?: Engine[] // for "Why?"; the app's certification engines by default
@@ -115,6 +116,7 @@ const REVERT_MS = 300
 const REPLY_MS = 350
 const INTRO_MS = 500
 const SOLUTION_BUTTON_MS = 4000
+const HINT_BUTTON_MS = 5000
 
 let made = 0
 
@@ -139,6 +141,7 @@ export class Drill {
   failed = false
   shown = false
   canViewSolution = false
+  canHint = false
   outcome?: Outcome
   misses: string[] = [] // SAN of wrong tries
   firstTry?: string // UCI of the first wrong try at the first move, for "Why?"
@@ -159,6 +162,7 @@ export class Drill {
   private owned = false
   private destroyed = false
   private started = false
+  private startedAt = 0
   private timers: ReturnType<typeof setTimeout>[] = []
   private replyTimer?: ReturnType<typeof setTimeout>
   private cevalFen?: string
@@ -300,22 +304,37 @@ export class Drill {
         if (this.cursor < this.start) {
           this.later(() => {
             this.started = true
+            this.startedAt = Date.now()
             this.land(this.start) // the opponent's last move animates in
             this.go(this.start)
+            this.schedulePlayTimers()
           }, INTRO_MS)
         } else {
           this.started = true
+          this.startedAt = Date.now()
+          this.schedulePlayTimers()
         }
-      } else if (this.step < this.puzzle.solution.length && this.posAt(this.nodes.length - 1).turn !== this.color) {
-        this.scheduleReply()
+      } else {
+        if (this.step < this.puzzle.solution.length && this.posAt(this.nodes.length - 1).turn !== this.color) {
+          this.scheduleReply()
+        }
+        this.schedulePlayTimers()
       }
-      if (!this.canViewSolution)
-        this.later(() => {
-          this.canViewSolution = true
-          this.redraw()
-        }, SOLUTION_BUTTON_MS)
       this.redraw()
     })
+  }
+
+  private schedulePlayTimers() {
+    if (!this.canViewSolution)
+      this.later(() => {
+        this.canViewSolution = true
+        this.redraw()
+      }, SOLUTION_BUTTON_MS)
+    if (!this.canHint)
+      this.later(() => {
+        this.canHint = true
+        this.redraw()
+      }, HINT_BUTTON_MS)
   }
 
   // Detach from the screen while keeping the drill available for SessionReview
@@ -653,9 +672,9 @@ export class Drill {
     }, REVERT_MS)
   }
 
-  // The hint is earned by a wrong try, and stays once it has been shown
+  // The hint unlocks after 5 seconds, on a wrong try, or once shown
   get hintReady() {
-    return this.feedback === 'fail' || this.showHint
+    return this.canHint || this.feedback === 'fail' || this.showHint
   }
 
   hint() {
@@ -702,7 +721,8 @@ export class Drill {
     if (this.recorded || !this.opts.record) return
     this.recorded = true
     const solved = outcome === 'clean' || outcome === 'hinted'
-    const res = await recordAttempt(this.puzzle, solved, new Date(), outcome === 'hinted', this.opts.source)
+    const fast = outcome === 'clean' && this.startedAt > 0 && Date.now() - this.startedAt < 8000 && this.puzzle.solution.length <= 2
+    const res = await recordAttempt(this.puzzle, solved, new Date(), outcome === 'hinted', this.opts.source, fast)
     this.reviewId = res.id
     this.nextCard = res.card
     if (!this.destroyed) this.redraw()

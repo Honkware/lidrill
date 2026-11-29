@@ -146,13 +146,21 @@ const statusDot = (tone: 'good' | 'bad' | 'plain') =>
     ? null
     : el('span', 'mt-1.5 size-2.5 shrink-0 rounded-full', { class: { 'bg-accent': tone === 'good', 'bg-bad': tone === 'bad' } })
 
-const statusHeader = (tone: 'good' | 'bad' | 'plain', title: string, text?: string | VNode | null, extra?: VNode | null, note?: string | null) =>
+const secondLookBadge = () =>
+  el('span', 'inline-flex shrink-0 items-center rounded-full border border-line bg-surface px-2 py-0.5 text-xs font-medium text-dim', 'Second look')
+
+const statusHeader = (tone: 'good' | 'bad' | 'plain', title: string, text?: string | VNode | null, extra?: VNode | null, note?: string | null, badge?: VNode | null) =>
   el('div', 'p-3.5 sm:p-4', [
     el('div', 'flex items-start justify-between gap-3', [
       el('div', 'flex min-w-0 items-start gap-2.5', [
         statusDot(tone),
         el('div', 'min-w-0', [
-          el('p', 'font-display text-lg leading-snug tracking-tight', { class: { 'text-accent': tone === 'good', 'text-bad': tone === 'bad' } }, title),
+          badge
+            ? el('div', 'flex flex-wrap items-center gap-2', [
+                el('p', 'font-display text-lg leading-snug tracking-tight', { class: { 'text-accent': tone === 'good', 'text-bad': tone === 'bad' } }, title),
+                badge,
+              ])
+            : el('p', 'font-display text-lg leading-snug tracking-tight', { class: { 'text-accent': tone === 'good', 'text-bad': tone === 'bad' } }, title),
           text ? el('p', 'mt-0.5 text-sm text-dim', [text]) : null,
           note ? el('p', 'mt-1 text-xs text-dim', note) : null,
         ]),
@@ -161,20 +169,23 @@ const statusHeader = (tone: 'good' | 'bad' | 'plain', title: string, text?: stri
     ]),
   ])
 
-const feedbackBox = (tone: 'good' | 'bad' | 'plain', title: string, text?: string | VNode | null, extra?: VNode | null) =>
-  el('div', 'rail', [statusHeader(tone, title, text, extra)])
+const feedbackBox = (tone: 'good' | 'bad' | 'plain', title: string, text?: string | VNode | null, extra?: VNode | null, badge?: VNode | null) =>
+  el('div', 'rail', [statusHeader(tone, title, text, extra, null, badge)])
 
 function playing(d: Drill): VNode {
   const hold = !!d.puzzle.alternatives
+  const badge = d.opts.secondLook ? secondLookBadge() : null
   const box =
     d.feedback === 'fail'
-      ? feedbackBox('bad', 'Not the move', `${d.misses.length > 1 ? `Tried ${d.misses.join(', ')}. ` : ''}Try something else.`)
+      ? feedbackBox('bad', 'Not the move', `${d.misses.length > 1 ? `Tried ${d.misses.join(', ')}. ` : ''}Try something else.`, null, badge)
       : d.feedback === 'good'
-        ? feedbackBox('good', 'Best move')
+        ? feedbackBox('good', 'Best move', null, null, badge)
         : feedbackBox(
             'plain',
             hold ? `Find a move that holds for ${d.color}` : `Find the best move for ${d.color}`,
             hold && d.step === 0 ? `${d.puzzle.alternatives!.length} moves hold.` : null,
+            null,
+            badge,
           )
   // The slot stays reserved before the hint is earned (invisible keeps the
   // box, so the reveal shifts nothing)
@@ -319,7 +330,8 @@ export function puzzleSide(d: Drill, after: (VNode | null)[]): VNode {
     { attrs: { type: 'button', title: 'Why? (W)', 'aria-expanded': String(d.showWhy), 'aria-pressed': String(d.showWhy) }, on: { click: () => d.toggleWhy() } },
     'Why?',
   )
-  const header = statusHeader(tone, title, contrast, why, sched)
+  const badge = d.opts.secondLook ? secondLookBadge() : null
+  const header = statusHeader(tone, title, contrast, why, sched, badge)
   const whyNode = whyPart(d)
   if (whyNode) header.children = [...(header.children ?? []), whyNode]
   const rail = el('div', 'rail divide-y divide-line', [

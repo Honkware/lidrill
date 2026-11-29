@@ -1,8 +1,8 @@
-import { createEmptyCard } from 'ts-fsrs'
+import { createEmptyCard, Rating } from 'ts-fsrs'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db, type Puzzle, type PuzzleTag, type PuzzleType } from './db'
 import { nextAction } from './next'
-import { buildQueue, bury, DAILY_CAP, dueQueue, dueToday, interleave, RECOVERY_CAP, recordAttempt, savePuzzles, scheduleLabel, topLeaks, unbury } from './train'
+import { buildQueue, bury, DAILY_CAP, dueQueue, dueToday, interleave, puzzleLeakLabel, ratingFor, RECOVERY_CAP, recordAttempt, savePuzzles, scheduleLabel, topLeaks, unbury } from './train'
 
 let n = 0
 const puzzle = (type: PuzzleType, tag: PuzzleTag = 'hang', solutionLen = 1, source: Puzzle['source'] = 'own'): Puzzle => ({
@@ -23,14 +23,16 @@ const puzzle = (type: PuzzleType, tag: PuzzleTag = 'hang', solutionLen = 1, sour
 const now = new Date('2026-10-06T12:00:00Z')
 
 describe('buildQueue', () => {
-  it('caps the day and keeps Lichess puzzles to 30%, after own puzzles', () => {
+  it('caps the day and interleaves Lichess puzzles up to 30%', () => {
     const own = Array.from({ length: 20 }, () => puzzle('hang'))
     const ext = Array.from({ length: 10 }, () => puzzle('external', 'hang', 1, 'lichess'))
     const q = buildQueue([...ext, ...own], [...own, ...ext], +now - 3600e3, now)
     expect(q.puzzles.length).toBe(DAILY_CAP)
+    const extCount = q.puzzles.filter(p => p.source === 'lichess').length
+    expect(extCount).toBe(Math.floor(DAILY_CAP * 0.3))
     const firstExt = q.puzzles.findIndex(p => p.source === 'lichess')
-    expect(q.puzzles.filter(p => p.source === 'lichess').length).toBe(Math.floor(DAILY_CAP * 0.3))
-    expect(q.puzzles.slice(firstExt).every(p => p.source === 'lichess')).toBe(true)
+    expect(firstExt).toBeLessThan(DAILY_CAP - extCount)
+    expect(q.puzzles.slice(firstExt).every(p => p.source === 'lichess')).toBe(false)
   })
 
   it('fills with Lichess puzzles only up to the share when own puzzles run out', () => {
@@ -39,11 +41,32 @@ describe('buildQueue', () => {
     expect(buildQueue([...own, ...ext], own, undefined, now).puzzles.length).toBe(1 + Math.floor(DAILY_CAP * 0.3))
   })
 
-  it('gives at least 60% to the most common type', () => {
-    const all = [...Array.from({ length: 10 }, () => puzzle('hang', 'hang', 2)), ...Array.from({ length: 10 }, () => puzzle('missed-win', 'mate', 1)), puzzle('hang')]
+  it('gives at least 60% to the most common leak label', () => {
+    const forks = Array.from({ length: 11 }, () => ({ ...puzzle('hang', 'hang', 2), themes: ['fork'] }))
+    const pins = Array.from({ length: 10 }, () => ({ ...puzzle('hang', 'hang', 1), themes: ['pin'] }))
+    const all = [...forks, ...pins]
     const q = buildQueue(all, all, undefined, now)
-    expect(q.topLeak).toBe('hang')
-    expect(q.puzzles.filter(p => p.type === 'hang').length).toBeGreaterThanOrEqual(Math.ceil(DAILY_CAP * 0.6))
+    expect(q.topLeak).toBe('Fork')
+    expect(q.puzzles.filter(p => puzzleLeakLabel(p) === 'Fork').length).toBeGreaterThanOrEqual(Math.ceil(DAILY_CAP * 0.6))
+  })
+
+  it('reserves at least 30% of own-game slots for multi-move puzzles when available', () => {
+    const ones = Array.from({ length: 15 }, () => puzzle('hang', 'hang', 1))
+    const twos = Array.from({ length: 5 }, () => puzzle('hang', 'hang', 2))
+    const all = [...ones, ...twos]
+    const q = buildQueue(all, all, undefined, now)
+    expect(q.puzzles.length).toBe(DAILY_CAP)
+    expect(q.puzzles.filter(p => p.solutionLen >= 2).length).toBeGreaterThanOrEqual(Math.ceil(DAILY_CAP * 0.3))
+  })
+
+  it('boosts puzzles from the last 14 days ahead of older backlog puzzles', () => {
+    const old = Array.from({ length: 15 }, () => ({ ...puzzle('hang'), card: createEmptyCard(new Date(+now - 30 * 86400e3)) }))
+    const recent = Array.from({ length: 3 }, () => ({ ...puzzle('hang'), card: createEmptyCard(new Date(+now - 2 * 86400e3)) }))
+    const all = [...old, ...recent]
+    const q = buildQueue(all, all, undefined, now)
+    const ids = new Set(q.puzzles.map(p => p.id))
+    for (const p of recent) expect(ids.has(p.id)).toBe(true)
+    expect(q.puzzles.slice(0, 3).map(p => p.id)).toEqual(recent.map(p => p.id))
   })
 
   it('puts the puzzle Maia finds likelier first among solutions of one length', () => {
@@ -109,6 +132,28 @@ describe('due count', () => {
     await recordAttempt(p, false, now)
     expect((await dueQueue(now)).puzzles.length).toBe(0)
     expect((await dueQueue(new Date(+now + 2 * 86400e3))).puzzles.length).toBe(1)
+  })
+
+  it('caps dueQueue by remaining work after doneToday even with a bottomless supply', async () => {
+    const ps = Array.from({ length: DAILY_CAP + 15 }, () => puzzle('hang'))
+    await db.puzzles.bulkPut(ps)
+    for (const p of ps.slice(0, 6)) await recordAttempt(p, true, now)
+    expect((await dueQueue(now)).puzzles.length).toBe(DAILY_CAP - 6)
+    for (const p of ps.slice(6, DAILY_CAP)) await recordAttempt(p, true, now)
+    expect((await dueQueue(now)).puzzles).toEqual([])
+  })
+
+  it('grades fast clean solves as Rating.Easy with longer stability than Rating.Good', async () => {
+    expect(ratingFor(true, false, true)).toBe(Rating.Easy)
+    expect(ratingFor(true, false, false)).toBe(Rating.Good)
+    expect(ratingFor(true, true, true)).toBe(Rating.Hard)
+    expect(ratingFor(false, false, true)).toBe(Rating.Again)
+
+    const [fastP, normalP] = [puzzle('hang'), puzzle('hang')]
+    await db.puzzles.bulkPut([fastP, normalP])
+    const fastRes = await recordAttempt(fastP, true, now, false, 'queue', true)
+    const normalRes = await recordAttempt(normalP, true, now, false, 'queue', false)
+    expect(fastRes.card.stability).toBeGreaterThan(normalRes.card.stability)
   })
 })
 
@@ -189,12 +234,12 @@ describe('a buried puzzle', () => {
     expect(nextAction(due).go).toBe('play')
   })
 
-  it('does not count towards the most common type', async () => {
+  it('does not count towards the most common leak', async () => {
     const hangs = [puzzle('hang'), puzzle('hang')]
     const win = puzzle('missed-win')
     await db.puzzles.bulkPut([...hangs, win])
     for (const p of hangs) await bury(p.id)
-    expect((await dueQueue(now)).topLeak).toBe('missed-win')
+    expect((await dueQueue(now)).topLeak).toBe('Missed tactics')
   })
 
   it('comes back as it was when the bury is undone', async () => {
@@ -298,5 +343,27 @@ describe('topLeaks', () => {
     ]
     const labels = topLeaks(items, 5).map(x => x.label)
     expect(labels).toEqual(['Conversion', 'Defense', 'Hanging pieces', 'Missed mates', 'Missed tactics'])
+  })
+
+  it('excludes mastered puzzles (stability >= 21 and lapses === 0)', () => {
+    const mastered: Puzzle = {
+      ...puzzle('hang'),
+      themes: ['fork'],
+      card: { ...createEmptyCard(now), stability: 21, lapses: 0, reps: 3 },
+    }
+    const lapsedHighStability: Puzzle = {
+      ...puzzle('hang'),
+      themes: ['pin'],
+      card: { ...createEmptyCard(now), stability: 25, lapses: 1, reps: 4 },
+    }
+    const active: Puzzle = {
+      ...puzzle('hang'),
+      themes: ['skewer'],
+      card: { ...createEmptyCard(now), stability: 10, lapses: 0, reps: 2 },
+    }
+    expect(topLeaks([mastered, lapsedHighStability, active], 5)).toEqual([
+      { label: 'Pin', count: 1 },
+      { label: 'Skewer', count: 1 },
+    ])
   })
 })

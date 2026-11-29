@@ -636,3 +636,76 @@ describe('nextCard and seeRefutation', () => {
     expect(d.path).toEqual(['e1d1'])
   })
 })
+
+describe('timed hint, fast Easy rating, and secondLook', () => {
+  const fakeBoard = () => {
+    const cg = { set: () => {}, setAutoShapes: () => {}, selectSquare: () => {}, destroy: () => {} }
+    return cg as unknown as Parameters<Drill['useBoard']>[0]
+  }
+  const oneMove: Puzzle = {
+    ...legal,
+    id: 'p:one',
+    fen: '6k1/5ppp/8/8/8/8/5PPP/RR4K1 w - - 0 1',
+    solution: ['a1a8'],
+    solutionLen: 1,
+  }
+
+  it('unlocks Hint after 5s before any miss and records outcome as hinted', async () => {
+    const d = drill()
+    d.useBoard(fakeBoard(), true)
+    await flush()
+    expect(d.hintReady).toBe(false)
+    await vi.advanceTimersByTimeAsync(4500)
+    expect(d.hintReady).toBe(true)
+    d.hint()
+    expect(d.move('c4', 'f7')).toBe(true)
+    await flush()
+    expect(d.move('c3', 'd5')).toBe(true)
+    await flush()
+    await vi.waitFor(() => expect(outcomes).toEqual(['hinted']))
+    expect(await lastReview()).toMatchObject({ solved: true, hinted: true })
+  })
+
+  it('awards Rating.Easy (longer stability) for a fast clean solve on a short puzzle', async () => {
+    const fastPuzzle: Puzzle = { ...oneMove, id: 'p:fast' }
+    const slowPuzzle: Puzzle = { ...oneMove, id: 'p:slow' }
+    await db.puzzles.bulkPut([fastPuzzle, slowPuzzle])
+
+    let clock = 1_700_000_000_000
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => clock)
+    try {
+      const fastDrill = drill(fastPuzzle)
+      fastDrill.useBoard(fakeBoard(), true)
+      await flush()
+      clock += 2000 // 2s < 8s -> Easy
+      expect(fastDrill.move('a1', 'a8')).toBe(true)
+      await flush()
+      await vi.waitFor(() => expect(fastDrill.nextCard).toBeDefined())
+
+      const slowDrill = drill(slowPuzzle)
+      slowDrill.useBoard(fakeBoard(), true)
+      await flush()
+      clock += 12000 // 12s >= 8s -> Good
+      expect(slowDrill.move('a1', 'a8')).toBe(true)
+      await flush()
+      await vi.waitFor(() => expect(slowDrill.nextCard).toBeDefined())
+
+      expect(fastDrill.nextCard!.stability).toBeGreaterThan(slowDrill.nextCard!.stability)
+    } finally {
+      nowSpy.mockRestore()
+    }
+  })
+
+  it('keeps secondLook drills unrecorded when record is false', async () => {
+    await db.puzzles.put(oneMove)
+    const d = new Drill(oneMove, () => {}, { record: false, secondLook: true, onFinish: o => outcomes.push(o) })
+    d.useBoard(fakeBoard(), true)
+    await flush()
+    expect(d.opts.secondLook).toBe(true)
+    expect(d.move('a1', 'a8')).toBe(true)
+    await flush()
+    await vi.waitFor(() => expect(outcomes).toEqual(['clean']))
+    expect(d.nextCard).toBeUndefined()
+    expect(await db.reviews.count()).toBe(0)
+  })
+})
