@@ -1,7 +1,7 @@
 import { Chess } from 'chessops/chess'
 import { makeFen } from 'chessops/fen'
 import { parseUci } from 'chessops/util'
-import type { Game, Opening, RepMove } from '../db'
+import type { Game, Opening, OpeningDeviation, RepMove } from '../db'
 import { swings } from '../metrics'
 import type { Policy, Reply } from './policy'
 import { DEPTH, keyOf, posKey, startsWith } from './repertoire'
@@ -129,24 +129,76 @@ export function wentWrong(games: Game[]): Set<string> {
   return out
 }
 
-// Cards a game makes in a trained opening it follows: the position where the
-// player first left their repertoire, and any position with no repertoire
-// move where they went wrong
-export function gameCards(game: Game, rep: Map<string, string>, openings: Opening[], wrong: Set<string>): { fen: string; moves: string[]; opening: string }[] {
+export interface GameCardInput {
+  fen: string
+  moves: string[]
+  opening: string
+  wrong?: boolean
+  deviation?: OpeningDeviation
+}
+
+function openingEndKey(o: Opening): string | undefined {
+  const pos = Chess.default()
+  for (const u of o.moves) {
+    const m = parseUci(u)
+    if (!m || !pos.isLegal(m)) return undefined
+    pos.play(m)
+  }
+  return keyOf(pos)
+}
+
+// Cards a game makes in a trained opening it follows (or transposes into via
+// the repertoire): the position where the player first left their repertoire,
+// and any position with no repertoire move where they went wrong
+export function gameCards(game: Game, rep: Map<string, string>, openings: Opening[], wrong: Set<string>): GameCardInput[] {
   const ucis = game.moves.map(m => m.uci)
-  const o = openings.find(x => x.color === game.color && startsWith(ucis, x.moves))
-  if (!o) return []
-  const out: { fen: string; moves: string[]; opening: string }[] = []
+  const sameColor = openings.filter(x => x.color === game.color)
+  const prefixMatch = sameColor.find(x => startsWith(ucis, x.moves))
+  const byEndKey = new Map<string, Opening>()
+  if (!prefixMatch) {
+    for (const x of sameColor) {
+      const k = openingEndKey(x)
+      if (k && !byEndKey.has(k)) byEndKey.set(k, x)
+    }
+  }
+  let matched = prefixMatch
+  let matchedAt = prefixMatch ? prefixMatch.moves.length : -1
+  const out: GameCardInput[] = []
   const pos = Chess.default()
   for (const [i, uci] of ucis.slice(0, 2 * DEPTH).entries()) {
-    if (pos.turn === game.color && i >= o.moves.length) {
-      const answer = rep.get(keyOf(pos))
-      const card = { fen: makeFen(pos.toSetup()), moves: ucis.slice(0, i), opening: o.name }
-      if (answer && answer !== uci) {
-        out.push(card)
+    const key = keyOf(pos)
+    if (!matched && byEndKey.has(key)) {
+      matched = byEndKey.get(key)
+      matchedAt = i
+    }
+    if (pos.turn === game.color) {
+      const answer = rep.get(key)
+      const fen = makeFen(pos.toSetup())
+      if (answer && answer !== uci && (prefixMatch ? i >= prefixMatch.moves.length : i > 0)) {
+        const name =
+          matched?.name ??
+          sameColor.find(x => game.opening && game.opening.toLowerCase().includes(x.name.toLowerCase()))?.name ??
+          sameColor[0]?.name ??
+          game.opening
+        if (name) {
+          out.push({
+            fen,
+            moves: ucis.slice(0, i),
+            opening: name,
+            wrong: true,
+            deviation: {
+              gameId: game.id,
+              ...(game.opponent !== undefined ? { opponent: game.opponent } : {}),
+              played: uci,
+              expected: answer,
+            },
+          })
+        }
         break
       }
-      if (!answer && wrong.has(keyOf(pos))) out.push(card)
+      if (matched && i >= matchedAt && !answer && wrong.has(key)) {
+        out.push({ fen, moves: ucis.slice(0, i), opening: matched.name, wrong: true })
+      }
     }
     pos.play(parseUci(uci)!)
   }

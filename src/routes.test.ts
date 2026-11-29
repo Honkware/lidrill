@@ -40,8 +40,8 @@ describe('tabOf', () => {
     expect([tabOf('train'), tabOf('drill')]).toEqual(['train', 'train'])
   })
 
-  it('lights Openings for the page and its three board screens', () => {
-    expect((['openings', 'opening', 'learn', 'spar'] as Screen[]).map(tabOf)).toEqual(Array(4).fill('openings'))
+  it('lights Openings for the page and its board screens', () => {
+    expect((['openings', 'opening', 'learn', 'spar', 'explore'] as Screen[]).map(tabOf)).toEqual(Array(5).fill('openings'))
   })
 
   it('lights More for every screen its menu leads to', () => {

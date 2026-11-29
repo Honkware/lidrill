@@ -110,8 +110,11 @@ export function repertoireMoves(openings: Opening[], study: string[][], games: G
 // change so the sync queue carries just those
 export async function rebuildRepertoire(openings: Opening[], study: string[][], games: Game[]): Promise<Map<string, string>> {
   const stored = await db.repertoire.toArray()
-  const next = repertoireMoves(openings, study, games, stored.filter(r => r.source === 'own' || r.source === 'rec'))
   const old = new Map(stored.map(r => [r.fen, r]))
+  const next = repertoireMoves(openings, study, games, stored.filter(r => r.source === 'own' || r.source === 'rec')).map(m => {
+    const prev = old.get(m.fen)
+    return prev?.note && prev.uci === m.uci && !m.note ? { ...m, note: prev.note } : m
+  })
   const changed = next.filter(m => old.get(m.fen)?.uci !== m.uci || old.get(m.fen)?.source !== m.source)
   const keep = new Set(next.map(m => m.fen))
   await db.repertoire.bulkPut(changed)
@@ -123,7 +126,48 @@ export const fromFen = (fen: string) => Chess.fromSetup(parseFen(fen).unwrap()).
 
 export async function addOwnMove(fen: string, uci: string): Promise<void> {
   const pos = fromFen(fen)
-  await db.repertoire.put({ fen: keyOf(pos), uci: norm(pos, uci), source: 'own' })
+  const key = keyOf(pos)
+  const move = norm(pos, uci)
+  const prev = await db.repertoire.get(key)
+  const note = prev?.note && prev.uci === move ? prev.note : undefined
+  await db.repertoire.put({ fen: key, uci: move, source: 'own', ...(note ? { note } : {}) })
+}
+
+export async function setMoveNote(fen: string, note: string): Promise<void> {
+  const key = posKey(fen)
+  const row = await db.repertoire.get(key)
+  if (!row) return
+  const trimmed = note.trim()
+  if (!trimmed) {
+    const next = { ...row }
+    delete next.note
+    await db.repertoire.put(next)
+    return
+  }
+  await db.repertoire.put({ ...row, note: trimmed })
+}
+
+// First player deviation from the repertoire within the opening phase (24 plies)
+export function repertoireDeviation(
+  game: Game,
+  rep: Map<string, string>,
+): { ply: number; played: string; expected: string; byPlayer: boolean } | undefined {
+  const pos = Chess.default()
+  const limit = Math.min(game.moves.length, 24)
+  for (let i = 0; i < limit; i++) {
+    const m = game.moves[i]
+    const move = parseUci(m.uci)
+    if (!move) break
+    const normalized = normalizeMove(pos, move)
+    if (!pos.isLegal(normalized)) break
+    if (pos.turn === game.color) {
+      const key = posKey(makeFen(pos.toSetup()))
+      const expected = rep.get(key)
+      if (expected && expected !== makeUci(normalized)) return { ply: i + 1, played: m.uci, expected, byPlayer: true }
+    }
+    pos.play(normalized)
+  }
+  return undefined
 }
 
 // The openings in the player's own games to offer: the three they play most

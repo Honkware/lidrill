@@ -14,6 +14,7 @@ export type Screen =
   | 'opening'
   | 'learn'
   | 'spar'
+  | 'explore'
   | 'maia'
   | 'game'
   | 'replay'
@@ -36,7 +37,7 @@ export const pageOf = (name: string, dev = import.meta.env.DEV): Screen => {
 
 export type Tab = 'train' | 'openings' | 'more'
 
-const OPENINGS: Screen[] = ['openings', 'opening', 'learn', 'spar']
+const OPENINGS: Screen[] = ['openings', 'opening', 'learn', 'spar', 'explore']
 
 // The tab lit for a screen: Train for the day's puzzles, Openings for the
 // opening trainer, and More for everything its menu leads to

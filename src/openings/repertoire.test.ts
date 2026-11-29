@@ -1,9 +1,9 @@
 import { Chess } from 'chessops/chess'
 import { parseUci } from 'chessops/util'
-import { describe, expect, it } from 'vitest'
-import type { Game, Opening } from '../db'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { db, type Game, type Opening } from '../db'
 import { pgnMoves } from '../sync/pgn'
-import { keyOf, repertoireMoves, sharedLine } from './repertoire'
+import { keyOf, repertoireDeviation, repertoireMoves, setMoveNote, sharedLine } from './repertoire'
 
 // The repertoire is one move per position on the player's side, whichever
 // move order reached it, with a study beating the other sources
@@ -79,5 +79,39 @@ describe('sharedLine', () => {
   it('follows the moves at least half the games agree on', () => {
     const games = ['1. e4 c5 2. Nf3 d6', '1. e4 c5 2. Nf3 Nc6', '1. e4 c5 2. c3 d5'].map(p => game(p, { color: 'black' }))
     expect(sharedLine(games)).toEqual(['e2e4', 'c7c5', 'g1f3'])
+  })
+})
+
+describe('setMoveNote', () => {
+  beforeEach(() => db.repertoire.clear())
+
+  it('sets a trimmed note on an existing row, clears it when empty, and ignores missing rows', async () => {
+    const key = after(['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'f8c5'])
+    await db.repertoire.put({ fen: key, uci: 'c2c3', source: 'own' })
+
+    await setMoveNote(`${key} 0 4`, '  Prepare d4 next  ')
+    expect((await db.repertoire.get(key))?.note).toBe('Prepare d4 next')
+
+    await setMoveNote(key, '   ')
+    const cleared = await db.repertoire.get(key)
+    expect(cleared).toBeDefined()
+    expect('note' in cleared!).toBe(false)
+
+    await setMoveNote('missing w - -', 'ignored')
+    expect(await db.repertoire.get('missing w - -')).toBeUndefined()
+  })
+})
+
+describe('repertoireDeviation', () => {
+  it('returns the first player deviation in the opening phase, including via transposition', () => {
+    const rep = new Map([[after(['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'f8c5']), 'c2c3']])
+    const g = game('1. e4 e5 2. Bc4 Bc5 3. Nf3 Nc6 4. d3 Nf6')
+    expect(repertoireDeviation(g, rep)).toEqual({ ply: 7, played: 'd2d3', expected: 'c2c3', byPlayer: true })
+  })
+
+  it('returns undefined when the player follows the repertoire or has no entry', () => {
+    const rep = new Map([[after(['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'f8c5']), 'c2c3']])
+    expect(repertoireDeviation(game('1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6'), rep)).toBeUndefined()
+    expect(repertoireDeviation(game('1. d4 d5 2. c4 e6'), rep)).toBeUndefined()
   })
 })

@@ -49,12 +49,14 @@ export interface LineOpts {
   resolved: (r: Resolved) => Promise<void> | void
   end: () => void
   redraw: () => void
+  customNotes?: Map<string, string>
 }
 
 export interface NoteRow {
   move: string // "3. Bc4" or "3... Bc5"
   text?: string
   name?: string // the explorer's name, where this move changes it
+  custom?: boolean
 }
 
 // Rows shown under the moves, the newest last
@@ -88,7 +90,8 @@ export class LinePlay {
   readonly board = new OpeningBoard(uci => void this.move(uci))
   private pos = Chess.default()
   private sans: string[] = []
-  private notes: (string | undefined)[] = []
+  private autoNotes: (string | undefined)[] = []
+  private customNotes: (string | undefined)[] = []
   private names: (string | undefined)[] = []
   private timer?: ReturnType<typeof setTimeout>
   private o: LineOpts
@@ -129,26 +132,45 @@ export class LinePlay {
 
   get noteRows(): NoteRow[] {
     const rows: NoteRow[] = []
-    for (let i = 0; i < this.ply; i++)
-      if (this.notes[i] || this.names[i]) rows.push({ move: `${Math.floor(i / 2) + 1}${i % 2 ? '...' : '.'} ${this.sans[i]}`, text: this.notes[i], name: this.names[i] })
+    for (let i = 0; i < this.ply; i++) {
+      const custom = this.customNotes[i]
+      const text = custom || this.autoNotes[i]
+      if (text || this.names[i]) rows.push({ move: `${Math.floor(i / 2) + 1}${i % 2 ? '...' : '.'} ${this.sans[i]}`, text, name: this.names[i], ...(custom ? { custom: true } : {}) })
+    }
     return rows.slice(-NOTES_SHOWN)
   }
 
-  start(line: string[], color: 'white' | 'black') {
+  start(line: string[], color: 'white' | 'black', customNotes?: Map<string, string>) {
     clearTimeout(this.timer)
     this.line = line
     this.color = color
     this.pos = Chess.default()
     this.ply = 0
     this.last = undefined
-    this.notes = lineNotes(line)
+    this.autoNotes = lineNotes(line)
     this.names = []
     const p = Chess.default()
+    const keys: string[] = []
     this.sans = line.map(m => {
+      keys.push(keyOf(p))
       const san = makeSan(p, parseUci(m)!)
       p.play(parseUci(m)!)
       return san
     })
+    const notesMap = customNotes ?? this.o.customNotes
+    if (notesMap) {
+      this.customNotes = keys.map(k => notesMap.get(k))
+    } else {
+      this.customNotes = []
+      void db.repertoire.bulkGet(keys).then(rows => {
+        if (line !== this.line) return
+        const found = rows.map(r => r?.note)
+        if (found.some(Boolean)) {
+          this.customNotes = found
+          this.o.redraw()
+        }
+      })
+    }
     void lineNames(line).then(names => {
       if (line !== this.line) return
       this.names = names

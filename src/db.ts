@@ -244,6 +244,14 @@ export interface RepMove {
   fen: string
   uci: string
   source: RepSource
+  note?: string
+}
+
+export interface OpeningDeviation {
+  gameId: string
+  opponent?: string
+  played: string
+  expected: string
 }
 
 // A position in an opening tree with the player to move: recall when the
@@ -254,6 +262,7 @@ export interface OpeningCard {
   moves: string[] // UCI from the start
   reach: number // chance of getting here from the end of the opening's moves against Maia
   wrong?: boolean // one of the player's games went wrong here
+  deviation?: OpeningDeviation
   learnedAt?: number // when a learn line first taught it, for the daily limit
   card: Card
 }

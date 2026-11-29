@@ -2,7 +2,7 @@ import { makeFen } from 'chessops/fen'
 import { parseUci } from 'chessops/util'
 import { createEmptyCard, Rating, State, type Grade } from 'ts-fsrs'
 import type { Engine } from '../analysis/engine'
-import { db, type Eval, type OpeningCard } from '../db'
+import { db, type Eval, type OpeningCard, type OpeningDeviation } from '../db'
 import { nextCard } from '../train'
 import { fromFen, norm, posKey } from './repertoire'
 import { WRONG_BOOST, type TreeNode } from './tree'
@@ -48,13 +48,12 @@ export async function freshLeft(now = new Date()): Promise<number> {
 }
 
 // In the chosen openings: the cards due for review now, and the new
-// positions on offer today. A card with no reach is a position from a game
-// that no tree goes through, which no learn line teaches.
+// positions on offer today (tree positions plus any game-deviation cards).
 export async function openingsDue(now = new Date()): Promise<{ due: number; fresh: number }> {
   const names = ((await db.profile.get('me'))?.openings ?? []).map(o => o.name)
   const cards = await db.openingCards.where('opening').anyOf(names).toArray()
   const due = cards.filter(c => isLearned(c) && c.card.due <= now).length
-  const left = cards.filter(c => !isLearned(c) && c.reach > 0).length
+  const left = cards.filter(c => !isLearned(c) && (c.reach > 0 || !!c.wrong)).length
   return { due, fresh: Math.min(left, await freshLeft(now)) }
 }
 
@@ -77,16 +76,44 @@ export async function saveTreeCards(nodes: TreeNode[], opening: string, wrong?: 
   await db.openingCards.bulkPut(rows)
 }
 
-// Positions from real games and from sparring: a card if there isn't one
-export async function addCards(found: { fen: string; moves: string[]; opening: string }[], now = new Date()): Promise<void> {
+export interface AddCardInput {
+  fen: string
+  moves: string[]
+  opening: string
+  wrong?: boolean
+  deviation?: OpeningDeviation
+}
+
+// Positions from real games and from sparring: create a card if missing,
+// and re-queue an existing card when a game goes wrong there
+export async function addCards(found: AddCardInput[], now = new Date()): Promise<void> {
+  if (!found.length) return
   const ids = found.map(f => posKey(f.fen))
-  const known = new Set(await db.openingCards.where('id').anyOf(ids).primaryKeys())
+  const existing = new Map((await db.openingCards.bulkGet(ids)).filter(c => c !== undefined).map(c => [c.id, c]))
   const rows = new Map<string, OpeningCard>()
   for (const f of found) {
     const id = posKey(f.fen)
-    if (!known.has(id)) rows.set(id, { id, opening: f.opening, moves: f.moves, reach: 0, wrong: true, card: createEmptyCard(now) })
+    const cur = rows.get(id) ?? existing.get(id)
+    if (!cur) {
+      rows.set(id, {
+        id,
+        opening: f.opening,
+        moves: f.moves,
+        reach: 0,
+        wrong: f.wrong ?? true,
+        ...(f.deviation ? { deviation: f.deviation } : {}),
+        card: createEmptyCard(now),
+      })
+    } else if (f.wrong || f.deviation) {
+      rows.set(id, {
+        ...cur,
+        wrong: true,
+        deviation: f.deviation ?? cur.deviation,
+        card: isLearned(cur) ? { ...cur.card, due: now } : cur.card,
+      })
+    }
   }
-  await db.openingCards.bulkPut([...rows.values()])
+  if (rows.size) await db.openingCards.bulkPut([...rows.values()])
 }
 
 export async function dueCards(openings: string[], now = new Date()): Promise<OpeningCard[]> {

@@ -540,5 +540,56 @@ describe('with an account', () => {
       vi.useRealTimers()
     }
   })
+
+  it('opens explore route, wires keyboard shortcuts, and destroys explorer on leave', async () => {
+    await db.repertoire.clear()
+    await db.openingCards.clear()
+    location.hash = `#/explore/${encodeURIComponent('white:Italian Game')}`
+    const ctrl = new Ctrl(() => {})
+    await vi.waitFor(() => expect(ctrl.explorer).toBeDefined())
+    expect(ctrl.screen).toBe('explore')
+    expect(ctrl.explorer!.opening.name).toBe('Italian Game')
+    expect(ctrl.explorer!.path).toHaveLength(5)
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', cancelable: true }))
+    expect(ctrl.explorer!.path).toHaveLength(4)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }))
+    expect(ctrl.explorer!.path).toHaveLength(5)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', cancelable: true }))
+    expect(ctrl.explorer!.path).toHaveLength(0)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', cancelable: true }))
+    expect(ctrl.explorer!.path).toHaveLength(5)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', cancelable: true }))
+    expect(ctrl.explorer!.orientation).toBe('black')
+
+    location.hash = '#/openings'
+    await vi.waitFor(() => expect(ctrl.screen).toBe('openings'))
+    expect(ctrl.explorer).toBeUndefined()
+  })
+
+  it('loads repertoireMap when opening a game for review', async () => {
+    await db.repertoire.clear()
+    await db.repertoire.put({ fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -', uci: 'e2e4', source: 'builtin' })
+    await db.games.put({
+      id: 'lichess:rev1',
+      site: 'lichess',
+      url: '',
+      pgn: '',
+      color: 'white',
+      result: 'win',
+      rating: 1500,
+      speed: 'rapid',
+      eco: 'C50',
+      opening: 'Italian Game',
+      playedAt: 1,
+      moves: [{ san: 'd4', uci: 'd2d4' }],
+      termination: '',
+    })
+    location.hash = '#/game/lichess%3Arev1'
+    const ctrl = new Ctrl(() => {})
+    await vi.waitFor(() => expect(ctrl.gameView).toBeDefined())
+    expect(ctrl.repertoireMap.get('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -')).toBe('e2e4')
+  })
 })
+
 

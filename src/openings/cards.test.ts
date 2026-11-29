@@ -94,10 +94,42 @@ describe('openingsDue', () => {
     expect((await openingsDue(now)).fresh).toBe(NEW_PER_DAY - 3)
   })
 
-  it('offers only what is left to learn, and leaves out positions no tree reaches', async () => {
+  it('includes game-deviation cards with reach 0 in fresh, while leaving out non-wrong reach 0 cards', async () => {
     await saveTreeCards(nodes(2, 'a'), 'Italian Game', undefined, now)
-    await addCards([{ fen: 'g0 w - - 0 1', moves: [], opening: 'Italian Game' }], now)
-    expect((await openingsDue(now)).fresh).toBe(2)
+    await addCards(
+      [
+        {
+          fen: 'g0 w - - 0 1',
+          moves: [],
+          opening: 'Italian Game',
+          wrong: true,
+          deviation: { gameId: 'lichess:dev1', opponent: 'rival', played: 'd2d3', expected: 'c2c3' },
+        },
+        { fen: 'g1 w - - 0 1', moves: [], opening: 'Italian Game', wrong: false },
+      ],
+      now,
+    )
+    expect((await openingsDue(now)).fresh).toBe(3)
+    const saved = await db.openingCards.get('g0 w - -')
+    expect(saved?.deviation).toEqual({ gameId: 'lichess:dev1', opponent: 'rival', played: 'd2d3', expected: 'c2c3' })
+  })
+
+  it('re-queues an already-learned card when deviated in a new game and attaches deviation metadata', async () => {
+    const earlier = new Date('2026-11-01T12:00')
+    await saveTreeCards([{ fen, moves: line.split(' '), reach: 0.4 }], 'Italian Game', undefined, earlier)
+    await learn([posKey(fen)], earlier)
+    await db.openingCards.update(posKey(fen), { 'card.due': new Date('2026-12-15T12:00') })
+    expect(await dueCards(['Italian Game'], now)).toEqual([])
+
+    const deviation = { gameId: 'lichess:g2', opponent: 'alice', played: 'd2d3', expected: 'c2c3' }
+    await addCards([{ fen, moves: line.split(' '), opening: 'Italian Game', wrong: true, deviation }], now)
+
+    const updated = await db.openingCards.get(posKey(fen))
+    expect(updated?.wrong).toBe(true)
+    expect(updated?.deviation).toEqual(deviation)
+    expect(updated?.card.due.getTime()).toBeLessThanOrEqual(now.getTime())
+    expect((await openingsDue(now)).due).toBe(1)
+    expect((await dueCards(['Italian Game'], now)).map(c => c.id)).toEqual([posKey(fen)])
   })
 
   it('counts learned cards that are due, in the chosen openings only', async () => {

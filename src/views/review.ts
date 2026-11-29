@@ -5,6 +5,7 @@ import type { Game } from '../db'
 import { el } from '../el'
 import type { GameView } from '../gameview'
 import { deviation } from '../lichess/repertoire'
+import { repertoireDeviation } from '../openings/repertoire'
 import { cevalBox, evalBar, treeView, wheelBoard } from './analysis'
 import { score } from './moves'
 import { timeCard } from './time'
@@ -85,17 +86,26 @@ function accuracyItem(g: Game): VNode | null {
   ])
 }
 
-// Where the game left the player's study repertoire, if they use one
+// Where the game left the player's study or trained repertoire
 function studyNote(ctrl: Ctrl, v: GameView): VNode | null {
   const study = ctrl.profile?.repertoireStudy
-  if (!study) return null
-  const d = deviation(v.game, study.lines)
-  if (!d) return null
-  const moveNo = `${Math.ceil(d.ply / 2)}${d.ply % 2 ? '.' : '...'}`
-  const played = v.sanBefore(d.ply, v.game.moves[d.ply - 1].uci)
-  const expected = v.sanBefore(d.ply, d.expected)
-  return el('button', 'block w-full rounded-lg border border-line bg-surface p-3 text-left text-sm transition-colors hover:bg-hover', { attrs: { type: 'button' }, on: { click: () => v.go(d.ply - 1) } }, [
-    el('span', 'text-dim', `Study "${study.name}": `),
-    `left by ${d.byPlayer ? 'you' : 'your opponent'} at ${moveNo}${played}; the study has ${expected}.`,
+  const d = study ? deviation(v.game, study.lines) : undefined
+  if (d && study) {
+    const moveNo = `${Math.ceil(d.ply / 2)}${d.ply % 2 ? '.' : '...'}`
+    const played = v.sanBefore(d.ply, v.game.moves[d.ply - 1].uci)
+    const expected = v.sanBefore(d.ply, d.expected)
+    return el('button', 'block w-full rounded-lg border border-line bg-surface p-3 text-left text-sm transition-colors hover:bg-hover', { attrs: { type: 'button' }, on: { click: () => v.go(d.ply - 1) } }, [
+      el('span', 'text-dim', `Study "${study.name}": `),
+      `left by ${d.byPlayer ? 'you' : 'your opponent'} at ${moveNo}${played}; the study has ${expected}.`,
+    ])
+  }
+  const r = ctrl.repertoireMap.size ? repertoireDeviation(v.game, ctrl.repertoireMap) : undefined
+  if (!r) return null
+  const moveNo = `${Math.ceil(r.ply / 2)}${r.ply % 2 ? '.' : '...'}`
+  const played = v.sanBefore(r.ply, r.played)
+  const expected = v.sanBefore(r.ply, r.expected)
+  return el('button', 'block w-full rounded-lg border border-line bg-surface p-3 text-left text-sm transition-colors hover:bg-hover', { attrs: { type: 'button' }, on: { click: () => v.go(r.ply - 1) } }, [
+    el('span', 'text-dim', 'Repertoire: '),
+    `you played ${played} at ${moveNo}; your repertoire has ${expected}.`,
   ])
 }

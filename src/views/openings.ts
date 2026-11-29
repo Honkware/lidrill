@@ -1,15 +1,20 @@
+import { makeSan } from 'chessops/san'
+import { parseUci } from 'chessops/util'
 import type { VNode, VNodeChildren } from 'snabbdom'
 import { Rating } from 'ts-fsrs'
 import type { Ctrl, OpeningStat } from '../ctrl'
-import type { Opening } from '../db'
+import type { Opening, OpeningCard } from '../db'
 import { el } from '../el'
 import { NEW_PER_DAY, SET_SIZE } from '../openings/cards'
+import type { CardStatus, OpeningExplorer } from '../openings/explore'
 import type { LearnRun } from '../openings/learn'
 import { FIRST_TRY, HELPED, type LinePlay, type NoteRow, type Resolved } from '../openings/line'
-import { BUILTIN, DEPTH, openingArg, posKey } from '../openings/repertoire'
-import { lineAsk, lineSan, type Mark, type OpeningSession } from '../openings/session'
+import { planFor } from '../openings/notes'
+import { BUILTIN, DEPTH, keyOf, openingArg, posKey } from '../openings/repertoire'
+import { lineAsk, lineSan, replay, type Mark, type OpeningSession } from '../openings/session'
 import type { SparRun } from '../openings/spar'
-import { board, boardScreen, btnClass, button, card, dots, errorLine, icon, label, listRow, loading, pct, rowList } from './ui'
+import { cevalBox, evalBar, treeView, wheelBoard } from './analysis'
+import { board, boardScreen, btnClass, button, card, dots, errorLine, icon, jumps, label, listRow, loading, pct, rowList } from './ui'
 
 const side = (o: Opening) => (o.color === 'white' ? 'White' : 'Black')
 
@@ -84,6 +89,7 @@ function openingRow(ctrl: Ctrl, r: OpeningStat): VNode {
       // Still counting: Learn walks the tree itself and shows its progress
       r.left === undefined || n > 0 ? button(r.left === undefined ? 'Learn' : `Learn ${n}`, () => ctrl.go('learn', arg), 'plain') : null,
       r.due > 0 ? button(`Review ${r.due}`, () => ctrl.go('opening', arg), 'plain') : null,
+      el('a', btnClass('quiet'), { attrs: { href: `#/explore/${encodeURIComponent(arg)}` } }, 'Explore'),
       button('Spar', () => ctrl.go('spar', arg), 'quiet'),
       el(
         'button',
@@ -291,6 +297,25 @@ function summary(ctrl: Ctrl, o: { title: string; big: string; tip?: string; mark
   ])
 }
 
+function sanAt(line: string[], uci: string): string {
+  const move = parseUci(uci)
+  if (!move) return uci
+  const pos = replay(line)
+  return pos.isLegal(move) ? makeSan(pos, move) : uci
+}
+
+function deviationBanner(c?: OpeningCard): VNode | null {
+  const dev = c?.deviation
+  if (!dev) return null
+  const played = sanAt(c.moves, dev.played)
+  const expected = sanAt(c.moves, dev.expected)
+  return el(
+    'p',
+    'rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-fg',
+    `In your game${dev.opponent ? ` vs ${dev.opponent}` : ''}, you played ${played} - repertoire is ${expected}`,
+  )
+}
+
 // Review: a set of due cards, played as lines from move 1
 export function openingView(ctrl: Ctrl): VNode {
   const s = ctrl.openingSet
@@ -298,6 +323,7 @@ export function openingView(ctrl: Ctrl): VNode {
   if (s.state === 'done') return reviewDone(ctrl, s)
   const p = s.play
   const c = s.cards.find(x => x.id === s.line.asks[0])!
+  const activeCard = s.cards.find(x => x.id === keyOf(replay(p.played))) ?? c
   const at = s.cards.findIndex(x => !s.grades.has(x.id))
   return trainerScreen({
     title: 'Review',
@@ -309,6 +335,7 @@ export function openingView(ctrl: Ctrl): VNode {
       el('div', 'rail divide-y divide-line', [
         el('div', 'space-y-3 px-3.5 py-3', [
           names(c.opening, s.color === 'white' ? 'White' : 'Black', p.name),
+          deviationBanner(activeCard),
           moves(p.asking ? lineAsk(p.played) : lineSan(p.played)),
           askBox(p),
           ladder(p),
@@ -362,6 +389,7 @@ export function learnView(ctrl: Ctrl): VNode {
   if (r.state === 'done') return learnDone(ctrl, r)
   const p = r.play
   const practice = r.pass === 'practice'
+  const activeCard = ctrl.learnCards.get(keyOf(replay(p.played)))
   return trainerScreen({
     title: `${practice ? 'Practice' : 'Learn'}: ${r.opening.name}`,
     count: `Line ${r.index + 1} of ${r.lines.length}`,
@@ -372,6 +400,7 @@ export function learnView(ctrl: Ctrl): VNode {
       el('div', 'rail divide-y divide-line', [
         el('div', 'space-y-3 px-3.5 py-3', [
           names(r.opening.name, side(r.opening), p.name),
+          deviationBanner(activeCard),
           moves(p.state === 'your-move' ? lineAsk(p.played) : lineSan(p.played)),
           practice ? askBox(p) : showBox(r),
           practice ? ladder(p) : null,
@@ -465,3 +494,138 @@ function sparDone(ctrl: Ctrl, r: SparRun): VNode {
     extra: [r.error ? errorLine(r.error) : null, el('div', 'grid sm:flex', [button('Spar again', () => ctrl.sparAgain(), 'quiet')])],
   })
 }
+
+// --- Opening Tree Explorer ---
+
+const STATUS_CLASS: Record<CardStatus, string> = {
+  New: 'bg-raised text-dim border-line',
+  Due: 'bg-warn/15 text-warn border-warn/40',
+  Learned: 'bg-accent/15 text-accent border-accent/40',
+  Deviated: 'bg-bad/15 text-bad border-bad/40',
+}
+
+function exploreHeader(e: OpeningExplorer): VNode {
+  const plan = planFor(e.opening.name)
+  const status = e.currentStatus
+  const reach = e.currentReach
+  const devs = e.deviations.slice(0, 3)
+  const gaps = e.topGaps
+  return el('div', 'space-y-2.5 px-3.5 py-3', [
+    el('div', 'flex flex-wrap items-center gap-2', [
+      el('span', 'text-sm font-medium', `${e.opening.name} · ${side(e.opening)}`),
+      status ? el('span', `rounded border px-1.5 py-0.5 text-[11px] font-medium ${STATUS_CLASS[status]}`, status) : null,
+      reach !== undefined && reach > 0 ? el('span', 'ml-auto text-xs tabular-nums text-dim', `${pct(reach)} reach`) : null,
+    ]),
+    plan ? el('p', 'text-xs leading-relaxed text-dim', plan) : null,
+    deviationBanner(e.currentCard),
+    devs.length || gaps.length
+      ? el('div', 'flex flex-wrap gap-1.5', [
+          ...devs.map(c =>
+            el(
+              'button',
+              'rounded-md border border-bad/40 bg-bad/10 px-2 py-1 text-xs text-fg transition-colors hover:bg-bad/20',
+              { attrs: { type: 'button', title: 'Jump to deviation' }, on: { click: () => e.jumpToMoves(c.moves) } },
+              `Deviation · ${tail(c.moves)}`,
+            ),
+          ),
+          ...gaps.map(c =>
+            el(
+              'button',
+              'rounded-md border border-line bg-raised px-2 py-1 text-xs text-dim transition-colors hover:bg-hover hover:text-fg',
+              { attrs: { type: 'button', title: 'Jump to unlearned position' }, on: { click: () => e.jumpToMoves(c.moves) } },
+              `Gap ${pct(c.reach)} · ${tail(c.moves)}`,
+            ),
+          ),
+        ])
+      : null,
+  ])
+}
+
+function candidatesBox(e: OpeningExplorer): VNode {
+  const rows = e.candidates
+  if (!rows.length) {
+    return el('p', 'px-3.5 py-2.5 text-xs text-dim', 'No candidate moves cached for this position yet.')
+  }
+  return el('div', 'px-3.5 py-2', [
+    el('div', 'grid grid-cols-[1fr_3.5rem_3.5rem_auto] items-center gap-2 pb-1 text-[11px] font-medium uppercase tracking-wide text-dim', [
+      el('span', 'Move'),
+      el('span', 'text-right', 'Maia'),
+      el('span', 'text-right', 'Masters'),
+      el('span', 'w-10'),
+    ]),
+    el(
+      'div',
+      'divide-y divide-line/60',
+      rows.map(c =>
+        el('div', 'grid grid-cols-[1fr_3.5rem_3.5rem_auto] items-center gap-2 py-1 text-xs', [
+          el(
+            'button',
+            'flex items-center gap-1.5 truncate text-left font-mono font-semibold hover:text-accent',
+            { attrs: { type: 'button' }, on: { click: () => e.playLine([c.uci]) } },
+            [c.san, c.isRep ? el('span', 'text-accent', { attrs: { title: 'Repertoire move' } }, [icon('check', 14)]) : null],
+          ),
+          el('span', 'text-right tabular-nums text-dim', c.maiaP === undefined ? '-' : pct(c.maiaP)),
+          el('span', 'text-right tabular-nums text-dim', { attrs: { title: c.mastersGames ? `${c.mastersGames} games` : '' } }, c.mastersPct === undefined ? '-' : pct(c.mastersPct)),
+          e.isPlayerTurn && !c.isRep
+            ? el(
+                'button',
+                'w-10 rounded border border-line bg-raised px-1.5 py-0.5 text-[11px] font-medium text-dim transition-colors hover:bg-hover hover:text-fg',
+                { attrs: { type: 'button', title: `Set ${c.san} as repertoire move` }, on: { click: () => void e.setRepMove(c.uci) } },
+                'Set',
+              )
+            : el('span', 'w-10'),
+        ]),
+      ),
+    ),
+  ])
+}
+
+function moveNoteBox(e: OpeningExplorer): VNode | null {
+  if (!e.currentRepMove) return null
+  const key = posKey(e.node.fen)
+  const commit = (ev: Event) => {
+    const input = ev.target as HTMLInputElement
+    void e.saveNote(input.value)
+  }
+  return el('div', 'px-3.5 py-2.5', [
+    el('input', 'w-full rounded-md border border-line bg-raised px-2.5 py-1.5 text-xs text-fg placeholder:text-dim focus:border-accent focus:outline-none', {
+      key: `note:${key}`,
+      attrs: { type: 'text', placeholder: 'Add a note for this move...', 'aria-label': 'Move note' },
+      props: { value: e.currentNote },
+      on: {
+        change: commit,
+        keydown: (ev: KeyboardEvent) => {
+          if (ev.key === 'Enter') (ev.target as HTMLInputElement).blur()
+        },
+      },
+    }),
+  ])
+}
+
+export function exploreView(ctrl: Ctrl): VNode {
+  const e = ctrl.explorer
+  if (!e) return loading()
+  const liveEval = e.ceval.enabled ? e.ceval.lines[0]?.eval : undefined
+  const evalBarNode = e.ceval.enabled ? evalBar(liveEval, e.orientation === 'black') : null
+  const b = wheelBoard(
+    board(`explore:${openingArg(e.opening)}:${ctrl.exploreRound}`, host => e.mount(host)),
+    () => true,
+    delta => e.step(delta),
+  )
+  const rail = el('div', 'rail divide-y divide-line', [
+    exploreHeader(e),
+    cevalBox(e.ceval, ucis => e.playLine(ucis.slice(0, 1)), e.node.fen),
+    candidatesBox(e),
+    moveNoteBox(e),
+    treeView(e.root, e.path, { onJump: p => e.goPath(p) }),
+  ])
+  return boardScreen({
+    title: e.opening.name,
+    back: () => ctrl.back('openings'),
+    evalBar: evalBarNode,
+    board: b,
+    controls: jumps(e.path.length, 0, e.branchLen, i => e.goBranch(i)),
+    side: [rail],
+  })
+}
+

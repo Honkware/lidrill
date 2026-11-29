@@ -125,3 +125,40 @@ export function lineNotes(moves: string[]): (string | undefined)[] {
     return n.text
   })
 }
+
+const OPENING_PLANS: [string, string][] = [
+  ['italian', 'Build a centre with c3 and d4, castle kingside, and route the b1 knight via d2 and f1 toward g3 or e3.'],
+  ['ruy lopez', 'Support the e4 pawn with Re1 and c3, prepare the d4 break, and manoeuvre the b1 knight via d2 and f1 to g3.'],
+  ['scotch', 'Open the centre early with d4, develop pieces actively toward the kingside, and press the space advantage.'],
+  ['london', 'Build a solid d4-e3-c3 pyramid with Bf4 and Bd3, plant a knight on e5, and aim for a kingside attack.'],
+  ["queen's gambit declined", 'Hold the d5 outpost with e6, develop the kingside to castle, and free the c8 bishop with c5 or e5.'],
+  ["queen's gambit", 'Press the d5 square with c4 and Nc3, develop the dark-squared bishop to g5 or f4, and fight for the e4 break.'],
+  ['sicilian', "Trade the c-pawn for White's d-pawn, fight for the half-open c-file, and counterattack on the queenside or with d5."],
+  ['french', "Strike at White's d4-e5 chain with c5 and f6, pressure d4 with Nc6 and Qb6, and activate the light-squared bishop."],
+  ['caro-kann', 'Challenge the centre with d5, develop the c8 bishop outside the pawn chain before e6, and break with c5.'],
+  ["king's indian", 'Fianchetto on g7 and castle kingside, then strike the centre with e5 or c5 and launch a kingside pawn storm with f5.'],
+  ['slav', 'Support d5 with c6 so the c8 bishop develops freely to f5 or g4, then break in the centre with c5 or e5.'],
+  ['scandinavian', "Eliminate White's e4 pawn early, place the light-squared bishop outside the pawn chain, and aim for a solid c6-e6 structure."],
+  ['pirc', "Fianchetto the dark-squared bishop on g7, castle kingside, and undermine White's broad centre with e5 or c5."],
+  ['english', 'Control d5 from the flank with c4 and Nc3, fianchetto the bishop on g2, and expand on the queenside with b4.'],
+  ['catalan', 'Fianchetto the bishop on g2 to pressure the long diagonal and b7, castle early, and fight for the e4 break.'],
+  ['nimzo-indian', "Pin the c3 knight with Bb4 to control e4, double White's c-pawns if allowed, and counter with c5 or d5."],
+  ['grunfeld', 'Let White build a broad centre, then attack d4 relentlessly with Bg7, c5, and Nc6.'],
+  ['grünfeld', 'Let White build a broad centre, then attack d4 relentlessly with Bg7, c5, and Nc6.'],
+  ['dutch', 'Clamp down on the e4 square with f5 and Nf6, castle kingside, and build an attack along the f-file.'],
+  ['vienna', 'Develop the knight to c3 before f4, fight for the centre and f-file, and keep the kingside pieces active.'],
+  ['petrov', 'Mirror the e5 pressure with Nf6, liquidate the centre cleanly with d6 and d5, and aim for solid piece equality.'],
+  ['petroff', 'Mirror the e5 pressure with Nf6, liquidate the centre cleanly with d6 and d5, and aim for solid piece equality.'],
+  ['philidor', 'Hold e5 with d6 and Nbd7, castle kingside, and look for a timely c6-d5 or f5 counterbreak.'],
+  ['reti', 'Control the centre from a distance with Nf3, c4, and a kingside fianchetto before committing the d-pawn.'],
+  ['réti', 'Control the centre from a distance with Nf3, c4, and a kingside fianchetto before committing the d-pawn.'],
+]
+
+export function planFor(openingName: string): string | undefined {
+  const lower = openingName.trim().toLowerCase()
+  if (!lower) return undefined
+  for (const [needle, plan] of OPENING_PLANS) {
+    if (lower.includes(needle)) return plan
+  }
+  return undefined
+}

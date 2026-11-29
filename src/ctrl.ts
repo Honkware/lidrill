@@ -2,7 +2,7 @@ import type { Progress } from './analysis/queue'
 import { finishSignIn, signOut, startSignIn } from './auth'
 import { backfillPackets } from './backfill'
 import { deleteAllData, exportData, importData, sameUser } from './backup'
-import { db, type Auth, type Game, type JournalEntry, type MaiaSpeed, type Opening, type Practice, type PracticeKind, type Profile } from './db'
+import { db, type Auth, type Game, type JournalEntry, type MaiaSpeed, type Opening, type OpeningCard, type Practice, type PracticeKind, type Profile } from './db'
 import { Drill, SessionReview, type Outcome } from './drill'
 import { GameView } from './gameview'
 import { drillAction, isTypingTarget } from './keys'
@@ -14,9 +14,10 @@ import { clampLevel, estimateFor, estimates, levelFor, ownStarts, speedOf, start
 import { openingTable, streak, type OpeningRow, type Streak } from './metrics'
 import { nextAction, type Due, type Next } from './next'
 import { addCards, dueCards, freshLeft, learnedKeys, NEW_PER_DAY, openingsDue, saveTreeCards } from './openings/cards'
+import { OpeningExplorer } from './openings/explore'
 import { cachedPolicy, treeLevel } from './openings/policy'
 import { mastersFor, recommend } from './openings/recommend'
-import { gamesOpenings, openingArg, posKey, rebuildRepertoire } from './openings/repertoire'
+import { BUILTIN, gamesOpenings, openingArg, posKey, rebuildRepertoire } from './openings/repertoire'
 import { clearLearn, LearnRun, learnSet, readLearn } from './openings/learn'
 import { OpeningSession } from './openings/session'
 import { SparRun } from './openings/spar'
@@ -140,10 +141,14 @@ export class Ctrl {
   openingRound = 0
   learn?: LearnRun
   learnRound = 0
+  learnCards = new Map<string, OpeningCard>()
   learnError?: string
   learnWalked?: number
   spar?: SparRun
   sparRound = 0
+  explorer?: OpeningExplorer
+  exploreRound = 0
+  repertoireMap = new Map<string, string>()
   private openingsTouched = 0 // bumped when an opening screen closes, so the card recounts
   private counting?: Promise<void>
   private countAgain?: Game[]
@@ -259,6 +264,7 @@ export class Ctrl {
     else if (name === 'opening') await this.openOpenings(arg || undefined)
     else if (name === 'learn' && arg) await this.openLearn(arg)
     else if (name === 'spar' && arg) await this.openSpar(arg)
+    else if (name === 'explore' && arg) await this.openExplore(arg)
     // Train opens on the board while puzzles are due. Its overview stays
     // open at #/train/day, and after a run that has just ended.
     else if (pageOf(name) === 'train' && arg !== 'day' && !this.sessionDone && (await dueToday()).remaining) return this.replaceHash('#/drill')
@@ -300,14 +306,17 @@ export class Ctrl {
     this.run = undefined
     this.play?.destroy()
     this.play = undefined
-    if (this.openingSet || this.learn || this.spar) this.openingsTouched++
+    if (this.openingSet || this.learn || this.spar || this.explorer) this.openingsTouched++
     this.openingSet?.destroy()
     this.openingSet = undefined
     this.learn?.destroy()
     this.learn = undefined
+    this.learnCards = new Map()
     this.learnError = undefined
     this.spar?.destroy()
     this.spar = undefined
+    this.explorer?.destroy()
+    this.explorer = undefined
   }
 
   // Cheap enough to run often, but analysis reports progress per game, so
@@ -525,7 +534,7 @@ export class Ctrl {
     this.refresh(true)
   }
 
-  private async repertoireMap(): Promise<Map<string, string>> {
+  private async readRepertoire(): Promise<Map<string, string>> {
     return new Map((await db.repertoire.toArray()).map(r => [r.fen, r.uci]))
   }
 
@@ -534,7 +543,7 @@ export class Ctrl {
   private async openOpenings(arg?: string) {
     this.screen = 'opening'
     this.openingRound++
-    const rep = await this.repertoireMap()
+    const rep = await this.readRepertoire()
     if (arg?.startsWith('pos:')) {
       const c = await db.openingCards.get(arg.slice(4))
       this.openingSet = new OpeningSession(c && rep.has(c.id) ? [c] : [], rep, getEngine(), this.redraw, false)
@@ -557,6 +566,8 @@ export class Ctrl {
     this.learnRound++
     this.redraw()
     try {
+      const allCards = await db.openingCards.where('opening').equals(opening.name).toArray()
+      this.learnCards = new Map(allCards.map(c => [c.id, c]))
       // A set left earlier today goes on where it stopped, with no tree to walk
       const saved = readLearn(arg)
       if (saved) {
@@ -569,8 +580,8 @@ export class Ctrl {
         // The whole tree can take minutes to count the first time, so walk
         // only until there is one set's worth of new positions. Maia's and
         // the recommender's answers are cached, so the full count reuses them.
-        const before = await learnedKeys((await db.openingCards.where('opening').equals(opening.name).toArray()).map(c => c.id))
-        const tree = await buildTree(opening, await this.repertoireMap(), cachedPolicy(this.openingLevel), this.recommender, share => {
+        const before = await learnedKeys(allCards.map(c => c.id))
+        const tree = await buildTree(opening, await this.readRepertoire(), cachedPolicy(this.openingLevel), this.recommender, share => {
           this.learnWalked = share
           this.redraw()
         }, found => unlearned(found, before).length >= room)
@@ -593,7 +604,33 @@ export class Ctrl {
     if (!this.profile?.maia) this.maiaStart = startEstimate(this.profile?.ratings, await db.games.toArray())
     this.screen = 'spar'
     const cards = await db.openingCards.where('opening').equals(opening.name).toArray()
-    this.spar = new SparRun(opening, await this.repertoireMap(), cards, cachedPolicy(this.openingLevel), getEngine(), this.redraw)
+    this.spar = new SparRun(opening, await this.readRepertoire(), cards, cachedPolicy(this.openingLevel), getEngine(), this.redraw)
+  }
+
+  // Interactive opening tree explorer for one opening ('white:Italian Game')
+  private async openExplore(arg: string) {
+    const opening = this.profile?.openings?.find(o => openingArg(o) === arg) ?? BUILTIN.find(o => openingArg(o) === arg)
+    if (!opening) return void (this.screen = 'openings')
+    if (!this.profile?.maia) this.maiaStart = startEstimate(this.profile?.ratings, await db.games.toArray())
+    this.screen = 'explore'
+    this.exploreRound++
+    const [repRows, cards] = await Promise.all([
+      db.repertoire.toArray(),
+      db.openingCards.where('opening').equals(opening.name).toArray(),
+    ])
+    const rep = new Map(repRows.map(r => [r.fen, r.uci]))
+    const notes = new Map(repRows.filter(r => r.note).map(r => [r.fen, r.note!]))
+    this.explorer = new OpeningExplorer({
+      opening,
+      engine: getEngine(),
+      level: this.openingLevel,
+      cards,
+      rep,
+      notes,
+      treeNodes: this.trees.get(arg) ?? [],
+      token: this.auth?.token,
+      redraw: this.redraw,
+    })
   }
 
   // A new game on a new board: the round is part of the board's key
@@ -973,6 +1010,21 @@ export class Ctrl {
       e.preventDefault()
       return void this.goNext()
     }
+    if (this.screen === 'explore' && this.explorer) {
+      if (!isTypingTarget(e) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const ex = this.explorer
+        if (action === 'back') ex.back()
+        else if (action === 'forward') ex.forward()
+        else if (action === 'first' || e.key === 'ArrowUp') ex.first()
+        else if (action === 'last' || e.key === 'ArrowDown') ex.last()
+        else if (action === 'flip') ex.flip()
+        else if (action === 'engine') ex.toggleEngine()
+        else if (action === 'threat') ex.toggleThreat()
+        else return
+        e.preventDefault()
+      }
+      return
+    }
     const d = this.screen === 'drill' ? this.displayDrill : this.screen === 'replay' ? this.replay?.drill : undefined
     if (!action || !d) return
     const over = d.state === 'view'
@@ -1004,7 +1056,9 @@ export class Ctrl {
     this.screen = 'game'
     this.gameView = new GameView(game, this.redraw, this.gamePly, getEngine())
     this.gamePly = undefined
-    this.gameView.puzzles = await db.puzzles.where('gameId').equals(id).toArray()
+    const [puzzles, rep] = await Promise.all([db.puzzles.where('gameId').equals(id).toArray(), this.readRepertoire()])
+    this.gameView.puzzles = puzzles
+    this.repertoireMap = rep
   }
 
   openGameAt(id: string, ply: number) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { lineNotes } from './notes'
+import { lineNotes, planFor } from './notes'
 
 // The notes under a learn line say only what the board shows: each case is
 // a line of the Italian Game whose last move has a known fact
@@ -34,5 +34,19 @@ describe('lineNotes', () => {
     expect(last(`${giuoco} d2d3 d7d6 e1h1`)).toBe('Castles kingside.')
     expect(last(`${giuoco} d2d3 d7d6 e1h1 a7a6`)).toBeUndefined()
     expect(last(`${giuoco} d2d3 d7d6 e1h1 a7a6 a2a4 e8h8 f1e1`)).toBeUndefined()
+  })
+})
+
+describe('planFor', () => {
+  it('matches built-in opening names case-insensitively and distinguishes QGD from QG', () => {
+    expect(planFor('Italian Game: Giuoco Piano')).toContain('c3 and d4')
+    expect(planFor('sicilian defense: najdorf')).toContain('c-file')
+    expect(planFor("Queen's Gambit Declined")).not.toBe(planFor("Queen's Gambit"))
+    expect(planFor("Queen's Gambit Declined")).toContain('c8 bishop')
+    expect(planFor('Caro-Kann Defense')).toContain('d5')
+    expect(planFor('London System')).toContain('Bf4')
+    expect(planFor('English Opening')).toContain('c4')
+    expect(planFor('Unknown Unplayed Gambit')).toBeUndefined()
+    expect(planFor('')).toBeUndefined()
   })
 })

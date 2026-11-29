@@ -121,9 +121,33 @@ describe('gameCards', () => {
   const italian: Opening = { name: 'Italian Game', color: 'white', moves: opening.moves.slice(0, 5) }
   const c3 = new Map([[keyAfter('e2e4 e7e5 g1f3 b8c6 f1c4 f8c5'), 'c2c3']])
 
-  it('makes a card where the player first left their repertoire', () => {
-    const cards = gameCards(game('1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. d3 Nf6 5. Nc3 d6'), c3, [italian], new Set())
-    expect(cards).toEqual([{ fen: expect.stringMatching(/^r1bqk1nr/), moves: 'e2e4 e7e5 g1f3 b8c6 f1c4 f8c5'.split(' '), opening: 'Italian Game' }])
+  it('makes a card where the player first left their repertoire with deviation metadata', () => {
+    const g = { ...game('1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. d3 Nf6 5. Nc3 d6'), opponent: 'bob' }
+    const cards = gameCards(g, c3, [italian], new Set())
+    expect(cards).toEqual([
+      {
+        fen: expect.stringMatching(/^r1bqk1nr/),
+        moves: 'e2e4 e7e5 g1f3 b8c6 f1c4 f8c5'.split(' '),
+        opening: 'Italian Game',
+        wrong: true,
+        deviation: { gameId: 'lichess:g', opponent: 'bob', played: 'd2d3', expected: 'c2c3' },
+      },
+    ])
+  })
+
+  it('triggers a deviation card when a game transposes into a repertoire position', () => {
+    // 1. e4 e5 2. Bc4 Bc5 3. Nf3 Nc6 reaches the same Italian position by transposition
+    const g = { ...game('1. e4 e5 2. Bc4 Bc5 3. Nf3 Nc6 4. d3 Nf6'), opponent: 'carol' }
+    const cards = gameCards(g, c3, [italian], new Set())
+    expect(cards).toEqual([
+      {
+        fen: expect.stringMatching(/^r1bqk1nr/),
+        moves: 'e2e4 e7e5 f1c4 f8c5 g1f3 b8c6'.split(' '),
+        opening: 'Italian Game',
+        wrong: true,
+        deviation: { gameId: 'lichess:g', opponent: 'carol', played: 'd2d3', expected: 'c2c3' },
+      },
+    ])
   })
 
   it('makes a card where the repertoire had nothing and the player went wrong, and none outside the openings', () => {

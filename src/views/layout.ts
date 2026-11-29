@@ -6,7 +6,7 @@ import { drillView } from './drill'
 import { gameView } from './review'
 import { gamesView } from './games'
 import { moreMenu } from './more'
-import { learnView, openingsPage, openingView, sparView } from './openings'
+import { exploreView, learnView, openingsPage, openingView, sparView } from './openings'
 import { playView, setupView } from './play'
 import { practiceListView, practiceView } from './practice'
 import { replayView } from './replay'
@@ -33,7 +33,7 @@ const DESKTOP_NAV: { href: string; label: string; active: (s: Screen) => boolean
 
 // Board screens take the whole phone screen: no header, and no tab bar
 // but on the day's puzzles
-const BOARD_SCREENS: Screen[] = ['drill', 'replay', 'game', 'practice', 'maia', 'opening', 'learn', 'spar']
+const BOARD_SCREENS: Screen[] = ['drill', 'replay', 'game', 'practice', 'maia', 'opening', 'learn', 'spar', 'explore']
 
 // The sample puzzles of a first visit have nothing to navigate to yet
 const signedIn = (ctrl: Ctrl) => !!tabOf(ctrl.screen) && !ctrl.sample
@@ -91,6 +91,8 @@ function screen(ctrl: Ctrl): VNode {
       return learnView(ctrl)
     case 'spar':
       return sparView(ctrl)
+    case 'explore':
+      return exploreView(ctrl)
     case 'openings':
       return openingsPage(ctrl)
   }
