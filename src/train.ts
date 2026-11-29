@@ -111,13 +111,61 @@ export function ratingFor(solved: boolean, hinted: boolean): Rating.Good | Ratin
   return !solved ? Rating.Again : hinted ? Rating.Hard : Rating.Good
 }
 
-export async function recordAttempt(puzzle: Puzzle, solved: boolean, now = new Date(), hinted = false, source: 'queue' | 'replay' = 'queue'): Promise<number> {
+export async function recordAttempt(puzzle: Puzzle, solved: boolean, now = new Date(), hinted = false, source: 'queue' | 'replay' = 'queue'): Promise<{ id: number; card: Card }> {
   const { card } = scheduler.next(puzzle.card, now, ratingFor(solved, hinted))
   await db.puzzles.update(puzzle.id, { card })
   // ++id is always set on add
   const id = (await db.reviews.add({ puzzleId: puzzle.id, at: +now, solved, hinted: hinted || undefined, source }))!
   await queueSyncRow('reviews', id)
-  return id
+  return { id, card }
+}
+
+// Plain-English scheduling feedback with no spaced-repetition jargon
+export function scheduleLabel(card: Card, solved: boolean): string {
+  if (!solved) return card.lapses >= 2 ? 'Tricky one - back tomorrow' : 'Back tomorrow'
+  const days = Math.round(card.scheduled_days)
+  if (days <= 1) return 'Next review tomorrow'
+  if (days <= 13) return `Next review in ${days} days`
+  if (days <= 29) return `Next review in ${Math.round(days / 7)} weeks`
+  const months = Math.max(1, Math.round(days / 30))
+  return `Locked in - next check in ${months} ${months <= 1 ? 'month' : 'months'}`
+}
+
+export function themeLabel(theme: string): string {
+  const spaced = theme.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/-/g, ' ').trim().toLowerCase()
+  return spaced ? spaced[0].toUpperCase() + spaced.slice(1) : theme
+}
+
+function fallbackLeakLabel(p: Pick<Puzzle, 'tag' | 'type'>): string {
+  if (p.tag === 'mate') return 'Missed mates'
+  if (p.tag === 'defensive') return 'Defense'
+  if (p.type === 'conversion') return 'Conversion'
+  if (p.type === 'missed-win') return 'Missed tactics'
+  return 'Hanging pieces'
+}
+
+export function puzzleLeakLabel(p: Pick<Puzzle, 'themes' | 'tag' | 'type'>): string {
+  return p.themes?.length ? themeLabel(p.themes[0]) : fallbackLeakLabel(p)
+}
+
+// Aggregates recurring own-game leaks, weighting lapsed and unseen puzzles higher
+export function topLeaks(puzzles: Puzzle[], limit = 3): { label: string; count: number }[] {
+  const tally = new Map<string, { count: number; score: number }>()
+  for (const p of puzzles) {
+    if (p.buried || p.source === 'lichess') continue
+    const labels = p.themes?.length ? [...new Set(p.themes.map(themeLabel))] : [fallbackLeakLabel(p)]
+    const weight = p.card.lapses > 0 ? 1 + p.card.lapses : p.card.reps === 0 ? 1.5 : 1
+    for (const label of labels) {
+      const cur = tally.get(label) ?? { count: 0, score: 0 }
+      cur.count++
+      cur.score += weight
+      tally.set(label, cur)
+    }
+  }
+  return [...tally.entries()]
+    .sort((a, b) => b[1].score - a[1].score || b[1].count - a[1].count || a[0].localeCompare(b[0]))
+    .slice(0, limit)
+    .map(([label, { count }]) => ({ label, count }))
 }
 
 // What the stats count as solved

@@ -16,6 +16,7 @@ export function todayView(ctrl: Ctrl): VNode {
     nextCard(ctrl, n),
     dayBar(d),
     streakLine(ctrl),
+    leaksLine(ctrl),
     rows(ctrl, n),
     ctrl.error ? errorLine(ctrl.error) : null,
   ])
@@ -78,6 +79,15 @@ function streakLine(ctrl: Ctrl): VNode | null {
           el('p', 'text-xs text-dim', 'Last 8 weeks'),
         ])
       : null,
+  ])
+}
+
+function leaksLine(ctrl: Ctrl): VNode | null {
+  const leaks = ctrl.today?.leaks
+  if (!leaks?.length) return null
+  return el('div', 'flex flex-wrap items-center gap-2 px-1 text-xs text-dim', [
+    el('span', 'font-medium text-fg', 'Top leaks:'),
+    ...leaks.map(l => el('span', 'rounded-md border border-line bg-surface px-2 py-0.5 tabular-nums', `${l.label} (${l.count})`)),
   ])
 }
 

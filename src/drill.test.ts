@@ -304,7 +304,9 @@ describe('the arrows of Why?', () => {
     d.toggleWhy()
     expect(drawn.at(-1)).toEqual([red, orange, green])
     expect(requests).not.toHaveBeenCalled()
-    await vi.waitFor(() => expect(d.why?.error).toBeDefined())
+    await vi.waitFor(() => expect(d.why?.slots).toBeDefined())
+    await vi.waitFor(() => expect(d.why?.refining).toBeFalsy())
+    expect(d.why?.floor).toBe(true)
     expect(requests).toHaveBeenCalled()
     expect(d.shapes).toEqual([red, orange, green])
     d.toggleWhy()
@@ -585,5 +587,50 @@ describe('Drill suspend and remount while playing', () => {
       d.destroy()
       host.remove()
     }
+  })
+})
+
+describe('nextCard and seeRefutation', () => {
+  it('stores nextCard after recording a completed puzzle', async () => {
+    const d = drill()
+    await flush()
+    d.move('c4', 'f7')
+    await flush()
+    d.move('c3', 'd5')
+    await flush()
+    await vi.waitFor(() => expect(d.nextCard).toBeDefined())
+    expect(d.nextCard!.reps).toBe(1)
+    expect(d.reviewId).toBeDefined()
+  })
+
+  it('plays the game move and stored refutation reply from startPath without truncating mainline', async () => {
+    await db.certs.put({
+      puzzleId: legal.id,
+      version: CERT_RUN_VERSION,
+      runs: {
+        played: [{ depth: 16, nodes: 1000, capped: false, lines: [{ eval: { type: 'cp', value: -500 }, pv: ['d6e5'] }] }],
+      },
+      createdAt: 0,
+    })
+    const d = new Drill(legal, () => {}, { record: false })
+    await flush()
+    d.viewSolution()
+    await flush()
+    expect(d.refutationLine).toEqual(['e1d1', 'd6e5'])
+
+    d.seeRefutation()
+    expect(d.path).toEqual(['e1d1', 'd6e5'])
+    expect(d.root.children.map(c => c.id)).toEqual(['c4f7', 'e1d1'])
+  })
+
+  it('falls back to playing just p.played when no stored refutation reply exists', async () => {
+    const d = new Drill(legal, () => {}, { record: false })
+    await flush()
+    d.viewSolution()
+    await flush()
+    expect(d.refutationLine).toEqual(['e1d1'])
+
+    d.seeRefutation()
+    expect(d.path).toEqual(['e1d1'])
   })
 })

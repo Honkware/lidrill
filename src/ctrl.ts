@@ -34,7 +34,7 @@ import { timeProfiles, type TimeProfile } from './time'
 import { SignInExpired } from './sync/lichess'
 import { codeOf, keyOf, newSyncKey, readSyncKey, saveSyncKey } from './sync/key'
 import { serverSync as syncWithServer, syncedRows } from './sync/server'
-import { bury, dueQueue, dueToday, unbury } from './train'
+import { bury, dueQueue, dueToday, topLeaks, unbury } from './train'
 
 export type { Screen } from './routes'
 
@@ -58,6 +58,7 @@ export interface Counts {
 export interface TodayData {
   streak: Streak
   weeks: { games: number; clean: number }[]
+  leaks: { label: string; count: number }[]
 }
 
 // What is due now, for Train, the More menu and the Next button after a session
@@ -378,10 +379,11 @@ export class Ctrl {
 
   private async loadToday() {
     const now = new Date()
-    const journal = await db.journal.toArray()
+    const [journal, puzzles] = await Promise.all([db.journal.toArray(), db.puzzles.toArray()])
     this.today = {
       streak: streak(journal),
       weeks: weeklyZeroHang(journal, now),
+      leaks: topLeaks(puzzles),
     }
   }
 

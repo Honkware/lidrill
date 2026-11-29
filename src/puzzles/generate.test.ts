@@ -264,3 +264,30 @@ describe('selection length cap', () => {
     expect(p.solution).toEqual(LINE.slice(0, 5))
   })
 })
+
+describe('motif themes', () => {
+  const opts = { swingThresholdCp: 300, marginCp: 150, depth: 16, maxSolutionMoves: 3 }
+
+  it('stores detected tactical motifs in themes on generated puzzles', async () => {
+    // At ply 12 (Black's 6th move), 6...Nxc2+ forks the king on e1 and rook on a1
+    const moves = pgnMoves('1. e4 e5 2. Nc3 Nc6 3. Bc4 Bc5 4. Qg4 d6 5. Qg3 Nd4 6. d3 Nf6')!.map((m, i) => ({
+      ...m,
+      eval: { cp: i < 11 ? -500 : 0 },
+    }))
+    let calls = 0
+    const engine = {
+      searchLines: async () =>
+        calls++ === 0
+          ? [
+              { eval: { cp: 500 }, pv: ['d4c2', 'e1d1', 'c2a1'], depth: 16, multipv: 1 },
+              { eval: { cp: 0 }, pv: ['g8f6'], depth: 16, multipv: 2 },
+            ]
+          : [
+              { eval: { cp: 500 }, pv: ['c2a1'], depth: 16, multipv: 1 },
+              { eval: { cp: 0 }, pv: ['g8f6'], depth: 16, multipv: 2 },
+            ],
+    } as unknown as Engine
+    const [p] = await generatePuzzles(game(moves, 'black'), engine, opts)
+    expect(p.themes).toContain('fork')
+  })
+})

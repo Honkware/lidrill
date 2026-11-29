@@ -131,6 +131,13 @@ export function hasPoint(fen: string, pv: string[]): boolean {
   return !!featureBlock(fen, m.fenAfter, 'best')?.deltas.length
 }
 
+function detectedThemes(fen: string, pv: string[]): string[] | undefined {
+  const line = uciLine(fen, pv)?.replay
+  if (!line) return undefined
+  const names = [...new Set(motifs(line).map(m => m.name))]
+  return names.length ? names : undefined
+}
+
 const gapCp = (lines: SearchResult[]) => povCp(lines[0].eval, 'white') - povCp(lines[1].eval, 'white')
 
 function classify(c: Candidate, prevJudged: boolean, best: SearchResult): { type: PuzzleType; tag: PuzzleTag } {
@@ -169,6 +176,7 @@ export async function generatePuzzles(game: Game, engine: Engine, opts: Generate
     if (opts.band && solution.length > SOLUTION_PLIES_CAP[opts.band]) continue
     const prevJudged = !!game.moves[c.ply - 2]?.judg
     const { type, tag } = classify(c, prevJudged, best)
+    const themes = detectedThemes(c.fen, solution.length > best.pv.length ? solution : best.pv)
     puzzles.push({
       id: `${game.id}:${c.ply}`,
       gameId: game.id,
@@ -180,6 +188,7 @@ export async function generatePuzzles(game: Game, engine: Engine, opts: Generate
       type,
       tag,
       swingCp: c.swingCp,
+      ...(themes ? { themes } : {}),
       ...(maiaP !== undefined ? { maiaP } : {}),
       card: createEmptyCard(),
     })
@@ -205,6 +214,7 @@ async function holdPuzzle(game: Game, c: Candidate, engine: Engine, opts: Genera
   if (holding.some(uci => sanOf(c.fen, uci) === played)) return undefined
   const maiaP = await opts.findable?.(game, c.ply, holding)
   if (maiaP !== undefined && maiaP < MAIA_MIN_P) return undefined
+  const themes = detectedThemes(c.fen, best.pv)
   return {
     id: `${game.id}:${c.ply}`,
     gameId: game.id,
@@ -217,6 +227,7 @@ async function holdPuzzle(game: Game, c: Candidate, engine: Engine, opts: Genera
     type: 'hang',
     tag: c.before < 0 ? 'defensive' : 'hang',
     swingCp: c.swingCp,
+    ...(themes ? { themes } : {}),
     ...(maiaP !== undefined ? { maiaP } : {}),
     card: createEmptyCard(),
   }

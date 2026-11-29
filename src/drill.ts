@@ -7,12 +7,13 @@ import { chessgroundDests } from 'chessops/compat'
 import { makeFen, parseFen } from 'chessops/fen'
 import { makeSan } from 'chessops/san'
 import { parseSquare, parseUci } from 'chessops/util'
+import type { Card } from 'ts-fsrs'
 import { Ceval } from './analysis/ceval'
 import type { Engine } from './analysis/engine'
 import { addMove, lastPath, makeRoot, nodeAt, nodesAlong, type AnalysisNode, type Path } from './analysis/tree'
 import { checkColor } from './checkColor'
 import { db, type Game, type Puzzle } from './db'
-import { CERT_RUN_VERSION, contextFor, explain, EXPLAIN_VERSION } from './explain'
+import { CERT_RUN_VERSION, contextFor, explain, EXPLAIN_VERSION, type ExplainResult } from './explain'
 import { whyShapes, type WhyStored } from './puzzles/whyShapes'
 import { renderSlot, type BoardLink, type Segment } from './server/render'
 import type { Packet, SlotName } from './server/packet'
@@ -148,9 +149,10 @@ export class Drill {
   readonly ceval: Ceval
   game?: Game
   reviewId?: number
+  nextCard?: Card
   flipped = false
   showWhy = false
-  why?: { loading?: boolean; progress?: [number, number]; slots?: { slot: SlotName; segments: Segment[] }[]; floor?: boolean; error?: string }
+  why?: { loading?: boolean; refining?: boolean; progress?: [number, number]; slots?: { slot: SlotName; segments: Segment[] }[]; floor?: boolean; error?: string }
   readonly puzzle: Puzzle
   readonly opts: DrillOptions
   private cg?: Api
@@ -480,6 +482,23 @@ export class Drill {
     this.redraw()
   }
 
+  get refutationLine(): string[] | undefined {
+    const played = this.puzzle.played
+    if (!played) return undefined
+    const packetReply = this.stored.packet?.played?.reply?.map(r => r.uci)
+    const runReply = this.stored.runs?.played?.[0]?.lines[0]?.pv.slice(0, 6)
+    const reply = packetReply?.length ? packetReply : (runReply ?? [])
+    return [played, ...reply]
+  }
+
+  seeRefutation() {
+    if (this.state !== 'view') return
+    const line = this.refutationLine
+    if (!line?.length) return
+    this.goPath(this.startPath)
+    this.playLine(line)
+  }
+
   flip() {
     this.flipped = !this.flipped
     this.sync()
@@ -651,7 +670,10 @@ export class Drill {
     if (this.recorded || !this.opts.record) return
     this.recorded = true
     const solved = outcome === 'clean' || outcome === 'hinted'
-    this.reviewId = await recordAttempt(this.puzzle, solved, new Date(), outcome === 'hinted', this.opts.source)
+    const res = await recordAttempt(this.puzzle, solved, new Date(), outcome === 'hinted', this.opts.source)
+    this.reviewId = res.id
+    this.nextCard = res.card
+    if (!this.destroyed) this.redraw()
   }
 
   // While a word in the explanation is hovered or tapped: the position the
@@ -718,7 +740,7 @@ export class Drill {
 
   // A short worded explanation built from the engine lines
   private async explain() {
-    if (this.state !== 'view' || this.why?.loading || this.why?.slots) return
+    if (this.state !== 'view' || this.why?.loading || this.why?.refining || this.why?.slots) return
     if (this.opts.note) {
       this.why = { slots: [{ slot: 'why', segments: [{ text: this.opts.note }] }] }
       return this.redraw()
@@ -731,12 +753,28 @@ export class Drill {
       const pipeline = await import('./pipeline')
       if (this.destroyed) return
       const engines = this.opts.certEngines ?? pipeline.getCertEngines()
+      const onFloor = (r: ExplainResult) => {
+        if (this.destroyed) return
+        this.stored = { ...this.stored, packet: r.packet }
+        this.syncShapes()
+        const packet = this.opts.consistency?.(r.packet) ?? r.packet
+        this.why = { slots: r.slots.map(s => ({ slot: s.slot, segments: renderSlot(s, packet) })), floor: true, refining: true }
+        this.redraw()
+      }
       const e = await pipeline.whileExplaining(() =>
-        explain(this.puzzle, engines, ctx, this.firstTry, (done, total) => {
-          if (this.destroyed) return
-          if (this.why?.loading) this.why = { loading: true, progress: [done, total] }
-          this.redraw()
-        }, this.solvedMove),
+        explain(
+          this.puzzle,
+          engines,
+          ctx,
+          this.firstTry,
+          (done, total) => {
+            if (this.destroyed) return
+            if (this.why?.loading) this.why = { loading: true, progress: [done, total] }
+            this.redraw()
+          },
+          this.solvedMove,
+          onFloor,
+        ),
       )
       if (this.destroyed) return
       // The packet may certify a threat the stored runs could not show
@@ -746,7 +784,11 @@ export class Drill {
       this.why = { slots: e.slots.map(s => ({ slot: s.slot, segments: renderSlot(s, packet) })), floor: e.floor }
     } catch (e) {
       if (this.destroyed) return
-      this.why = { error: (e as Error).message }
+      if (this.why?.slots) {
+        this.why = { ...this.why, refining: false }
+      } else {
+        this.why = { error: (e as Error).message }
+      }
     }
     if (this.destroyed) return
     this.redraw()

@@ -2,7 +2,7 @@ import { createEmptyCard } from 'ts-fsrs'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db, type Puzzle, type PuzzleTag, type PuzzleType } from './db'
 import { nextAction } from './next'
-import { buildQueue, bury, DAILY_CAP, dueQueue, dueToday, interleave, RECOVERY_CAP, recordAttempt, savePuzzles, unbury } from './train'
+import { buildQueue, bury, DAILY_CAP, dueQueue, dueToday, interleave, RECOVERY_CAP, recordAttempt, savePuzzles, scheduleLabel, topLeaks, unbury } from './train'
 
 let n = 0
 const puzzle = (type: PuzzleType, tag: PuzzleTag = 'hang', solutionLen = 1, source: Puzzle['source'] = 'own'): Puzzle => ({
@@ -232,5 +232,71 @@ describe('a buried puzzle', () => {
     expect((await db.puzzles.get(b.id))!.card.reps).toBe(1)
     expect(await db.puzzles.count()).toBe(3)
     expect((await dueQueue(now)).puzzles.map(p => p.id)).toEqual([c.id])
+  })
+})
+
+describe('scheduleLabel', () => {
+  const card = (scheduled_days: number, lapses = 0) => ({ ...createEmptyCard(now), scheduled_days, lapses })
+
+  it('uses plain English for missed puzzles and repeats', () => {
+    expect(scheduleLabel(card(1, 0), false)).toBe('Back tomorrow')
+    expect(scheduleLabel(card(1, 1), false)).toBe('Back tomorrow')
+    expect(scheduleLabel(card(1, 2), false)).toBe('Tricky one - back tomorrow')
+  })
+
+  it('formats solved intervals across days, weeks, and months', () => {
+    expect(scheduleLabel(card(1), true)).toBe('Next review tomorrow')
+    expect(scheduleLabel(card(5), true)).toBe('Next review in 5 days')
+    expect(scheduleLabel(card(14), true)).toBe('Next review in 2 weeks')
+    expect(scheduleLabel(card(21), true)).toBe('Next review in 3 weeks')
+    expect(scheduleLabel(card(30), true)).toBe('Locked in - next check in 1 month')
+    expect(scheduleLabel(card(75), true)).toBe('Locked in - next check in 3 months')
+  })
+})
+
+describe('topLeaks', () => {
+  it('humanizes themes, falls back to tag/type for older puzzles, and skips buried and Lichess puzzles', () => {
+    const withTheme = (themes: string[], lapses = 0, reps = 1): Puzzle => ({
+      ...puzzle('hang'),
+      themes,
+      card: { ...createEmptyCard(now), lapses, reps },
+    })
+    const legacy = (type: PuzzleType, tag: PuzzleTag): Puzzle => ({
+      ...puzzle(type, tag),
+      card: { ...createEmptyCard(now), reps: 1 },
+    })
+    const buried = { ...withTheme(['fork'], 3), buried: true }
+    const lichess = { ...puzzle('external', 'hang', 1, 'lichess'), themes: ['fork'] }
+
+    const list = [
+      withTheme(['discoveredAttack']),
+      withTheme(['discovered attack']),
+      withTheme(['backRankMate'], 2),
+      legacy('hang', 'hang'),
+      legacy('missed-win', 'mate'),
+      legacy('hang', 'defensive'),
+      legacy('conversion', 'hang'),
+      legacy('missed-win', 'hang'),
+      buried,
+      lichess,
+    ]
+
+    expect(topLeaks(list, 3)).toEqual([
+      { label: 'Back rank mate', count: 1 },
+      { label: 'Discovered attack', count: 2 },
+      { label: 'Conversion', count: 1 },
+    ])
+  })
+
+  it('falls back cleanly across all tag and type categories when themes are absent', () => {
+    const items = [
+      puzzle('hang', 'hang'),
+      puzzle('missed-win', 'mate'),
+      puzzle('hang', 'defensive'),
+      puzzle('conversion', 'hang'),
+      puzzle('missed-win', 'hang'),
+    ]
+    const labels = topLeaks(items, 5).map(x => x.label)
+    expect(labels).toEqual(['Conversion', 'Defense', 'Hanging pieces', 'Missed mates', 'Missed tactics'])
   })
 })

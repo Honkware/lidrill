@@ -6,7 +6,7 @@ import type { BoardLink, Segment } from '../server/render'
 import { KEY_HELP } from '../keys'
 import { cevalBox, evalBar, treeView, wheelBoard } from './analysis'
 import { board, boardScreen, btnClass, button, errorLine, icon, jumps, loading, runBar, type Mark } from './ui'
-import { drillGameLine } from '../server/surface'
+import { puzzleLeakLabel, scheduleLabel, topLeaks } from '../train'
 import { summary } from './summary'
 import { ownGamesCard } from './welcome'
 
@@ -73,7 +73,9 @@ function sessionSummary(ctrl: Ctrl): VNode {
   const out = ctrl.session
   const count = (o: Outcome) => out.filter(x => x === o).length
   const solved = count('clean') + count('hinted')
-  return summary(ctrl, {
+  const missedDrills = ctrl.drills.filter(d => d.outcome === 'missed' || d.outcome === 'shown')
+  const leak = missedDrills.length ? topLeaks(missedDrills.map(d => d.puzzle), 1)[0] : undefined
+  const body = summary(ctrl, {
     score: `${solved} / ${out.length}`,
     marks: out.map(markOf),
     counts: [['Clean', count('clean')], ['Hint', count('hinted')], ['Missed', out.length - solved]],
@@ -81,6 +83,11 @@ function sessionSummary(ctrl: Ctrl): VNode {
       d.outcome === 'missed' || d.outcome === 'shown' ? [{ text: puzzleName(d), move: d.sanAt(d.puzzle.solution[0]), open: () => ctrl.viewPuzzle(i) }] : [],
     ),
   })
+  if (!leak) return body
+  return el('div', 'space-y-3', [
+    body,
+    el('p', 'px-1 text-sm text-dim', `Top leak in this set: ${leak.label}${leak.count > 1 ? ` (${leak.count})` : ''}`),
+  ])
 }
 
 function puzzleName(d: Drill): string {
@@ -139,7 +146,7 @@ const statusDot = (tone: 'good' | 'bad' | 'plain') =>
     ? null
     : el('span', 'mt-1.5 size-2.5 shrink-0 rounded-full', { class: { 'bg-accent': tone === 'good', 'bg-bad': tone === 'bad' } })
 
-const statusHeader = (tone: 'good' | 'bad' | 'plain', title: string, text?: string | VNode | null, extra?: VNode | null) =>
+const statusHeader = (tone: 'good' | 'bad' | 'plain', title: string, text?: string | VNode | null, extra?: VNode | null, note?: string | null) =>
   el('div', 'p-3.5 sm:p-4', [
     el('div', 'flex items-start justify-between gap-3', [
       el('div', 'flex min-w-0 items-start gap-2.5', [
@@ -147,6 +154,7 @@ const statusHeader = (tone: 'good' | 'bad' | 'plain', title: string, text?: stri
         el('div', 'min-w-0', [
           el('p', 'font-display text-lg leading-snug tracking-tight', { class: { 'text-accent': tone === 'good', 'text-bad': tone === 'bad' } }, title),
           text ? el('p', 'mt-0.5 text-sm text-dim', [text]) : null,
+          note ? el('p', 'mt-1 text-xs text-dim', note) : null,
         ]),
       ]),
       extra ?? null,
@@ -256,11 +264,11 @@ function linked(d: Drill, segments: Segment[]): (VNode | string)[] {
 function whyPart(d: Drill): VNode | null {
   const w = d.why
   if (!w || !d.showWhy) return null
-  if (w.loading) {
+  if (w.loading && !w.slots) {
     const [done, total] = w.progress ?? [0, 0]
     return el('p', 'mt-3 animate-pulse text-sm text-dim', total ? `Checking with Stockfish, ${done} of ${total}...` : 'Explaining...')
   }
-  if (w.error) return errorLine(w.error, 'mt-3')
+  if (w.error && !w.slots) return errorLine(w.error, 'mt-3')
   const slot = (name: string) => w.slots?.find(s => s.slot === name)?.segments ?? []
   const nextTime = slot('nextTime')
   // A sample's own text is the one slot
@@ -270,6 +278,7 @@ function whyPart(d: Drill): VNode | null {
     para('why'),
     para('pattern', 'text-dim'),
     ...(nextTime.length ? [el('p', 'text-dim', [el('span', 'font-medium', 'Next time: '), ...linked(d, nextTime)])] : []),
+    w.refining ? el('p', 'text-xs text-dim', 'Refining...') : null,
     // A sample's text is written by hand, so there is nothing to report
     d.canFlagWhy
       ? d.whyFlagged
@@ -279,14 +288,29 @@ function whyPart(d: Drill): VNode | null {
   ])
 }
 
+function leakPill(d: Drill): VNode | null {
+  if (d.state === 'playing') return null
+  const label = puzzleLeakLabel(d.puzzle)
+  const lapses = d.nextCard?.lapses ?? d.puzzle.card.lapses
+  const text = lapses >= 2 ? `${label} - missed ${lapses}x` : label
+  return el('span', 'inline-flex shrink-0 items-center rounded-full border border-line bg-surface px-2 py-0.5 text-xs text-dim', text)
+}
+
 // Over: one docked rail with status header, optional Why?, engine lines, and move tree
 export function puzzleSide(d: Drill, after: (VNode | null)[]): VNode {
   if (d.state === 'playing') return playing(d)
   const p = d.puzzle
   const [tone, title] = TITLES[d.outcome ?? 'clean']
-  const answer = p.alternatives ? `${d.holdingSans.join(' or ')} held.` : d.outcome === 'clean' ? '' : `The move was ${d.sanAt(p.solution[0])}.`
-  const affirmed = !!d.solvedMove && (p.solution[0] === d.solvedMove || !!p.alternatives?.includes(d.solvedMove))
-  const game = p.played && !affirmed ? (drillGameLine({ san: d.sanAt(p.played) }, p.swingCp) ?? '') : ''
+  const bestText = p.alternatives ? d.holdingSans.join(' or ') : d.sanAt(p.solution[0])
+  const contrast = p.played
+    ? `In your game: ${d.sanAt(p.played)}. Best: ${bestText}`
+    : p.alternatives
+      ? `${d.holdingSans.join(' or ')} held.`
+      : d.outcome === 'clean'
+        ? null
+        : `The move was ${d.sanAt(p.solution[0])}.`
+  const solved = d.outcome === 'clean' || d.outcome === 'hinted'
+  const sched = d.nextCard ? scheduleLabel(d.nextCard, solved) : null
   const why = el(
     'button',
     d.showWhy
@@ -295,7 +319,7 @@ export function puzzleSide(d: Drill, after: (VNode | null)[]): VNode {
     { attrs: { type: 'button', title: 'Why? (W)', 'aria-expanded': String(d.showWhy), 'aria-pressed': String(d.showWhy) }, on: { click: () => d.toggleWhy() } },
     'Why?',
   )
-  const header = statusHeader(tone, title, `${answer}${game}`.trim() || null, why)
+  const header = statusHeader(tone, title, contrast, why, sched)
   const whyNode = whyPart(d)
   if (whyNode) header.children = [...(header.children ?? []), whyNode]
   const rail = el('div', 'rail divide-y divide-line', [
@@ -303,9 +327,12 @@ export function puzzleSide(d: Drill, after: (VNode | null)[]): VNode {
     cevalBox(d.ceval, ucis => d.playLine(ucis.slice(0, 1)), d.nodes[d.cursor]?.fen),
     treeView(d.root, d.path, { onJump: path => d.goPath(path), startPath: d.startPath, misses: d.misses }),
   ])
+  const context = drillContext(d)
+  const pill = leakPill(d)
+  const meta = context || pill ? el('div', 'flex flex-wrap items-center gap-2', [context, pill]) : null
   return el('div', 'space-y-3', [
     rail,
-    drillContext(d),
+    meta,
     ...after,
   ])
 }
@@ -317,6 +344,7 @@ function tools(ctrl: Ctrl, d: Drill): VNode | null {
   const tool = (name: string, title: string, onClick: () => void) =>
     el('button', btnClass('plain', 'sm'), { attrs: { type: 'button', title }, on: { click: onClick } }, name)
   const items = [
+    d.state === 'view' && d.puzzle.played ? tool('See refutation', 'Play your game move and its refutation on the board', () => d.seeRefutation()) : null,
     d.state === 'view' && d.game ? tool('Play vs Maia', 'Play on from this position against Maia', () => ctrl.sparFrom(d)) : null,
     ctrl.canRetry ? tool('Retry', 'Try this puzzle again (R)', () => ctrl.retry()) : null,
   ].filter(t => t !== null)
