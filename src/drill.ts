@@ -461,6 +461,7 @@ export class Drill {
       this.redraw()
       return
     }
+    this.clearTimers()
     this.path = [...path]
     this.showHint = false
     this.sync()
@@ -469,6 +470,7 @@ export class Drill {
 
   playLine(ucis: string[]) {
     if (this.state !== 'view' || !ucis.length) return
+    this.clearTimers()
     let cur = [...this.path]
     for (const uci of ucis) {
       const added = addMove(this.root, cur, uci)
@@ -495,8 +497,38 @@ export class Drill {
     if (this.state !== 'view') return
     const line = this.refutationLine
     if (!line?.length) return
-    this.goPath(this.startPath)
-    this.playLine(line)
+    this.clearTimers()
+    // Build the full refutation branch in the tree up front so every ply is clickable
+    const steps: string[][] = []
+    let cur = [...this.startPath]
+    for (const uci of line) {
+      const added = addMove(this.root, cur, uci)
+      if (!added) break
+      cur = added.path
+      steps.push(cur)
+    }
+    if (!steps.length) return
+    const wasStart = pathEquals(this.path, this.startPath)
+    if (!wasStart) {
+      this.path = [...this.startPath]
+      this.cg?.set({ animation: { enabled: false } })
+      this.sync()
+      this.cg?.set({ animation: { enabled: true } })
+      this.redraw()
+    }
+    const startDelay = wasStart ? 0 : 180
+    steps.forEach((stepPath, i) => {
+      const delay = startDelay + i * 650
+      const advance = () => {
+        if (this.state !== 'view') return
+        this.path = [...stepPath]
+        this.land(this.cursor)
+        this.sync()
+        this.redraw()
+      }
+      if (delay === 0) advance()
+      else this.later(advance, delay)
+    })
   }
 
   flip() {

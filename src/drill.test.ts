@@ -619,8 +619,10 @@ describe('nextCard and seeRefutation', () => {
     expect(d.refutationLine).toEqual(['e1d1', 'd6e5'])
 
     d.seeRefutation()
-    expect(d.path).toEqual(['e1d1', 'd6e5'])
+    // Branch is immediately inserted without truncating mainline, and starts at startPath (playing p.played)
     expect(d.root.children.map(c => c.id)).toEqual(['c4f7', 'e1d1'])
+    expect(d.path).toEqual(['e1d1'])
+    await vi.waitFor(() => expect(d.path).toEqual(['e1d1', 'd6e5']), { timeout: 1500 })
   })
 
   it('falls back to playing just p.played when no stored refutation reply exists', async () => {
