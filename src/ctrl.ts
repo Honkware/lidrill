@@ -1,6 +1,5 @@
 import type { Progress } from './analysis/queue'
 import { finishSignIn, signOut, startSignIn } from './auth'
-import { backfillPackets } from './backfill'
 import { deleteAllData, exportData, importData, sameUser } from './backup'
 import { db, type Auth, type Game, type JournalEntry, type MaiaSpeed, type Opening, type OpeningCard, type Practice, type PracticeKind, type Profile } from './db'
 import { Drill, SessionReview, type Outcome } from './drill'
@@ -801,12 +800,7 @@ export class Ctrl {
     this.syncing = false
     this.refresh(true)
     this.startServerSync()
-    if (!this.abort.signal.aborted) {
-      void precertifyDue(this.abort.signal)
-      // One-time migration: stamp tiers on old rows and upload packets
-      // in throttled idle slices (status shares the sync line)
-      void backfillPackets(s => ((this.status = s), this.redraw()), this.abort.signal)
-    }
+    if (!this.abort.signal.aborted) void precertifyDue(this.abort.signal)
   }
 
   private async signInExpired(e: unknown) {
