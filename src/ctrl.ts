@@ -12,7 +12,7 @@ import { applyLook, BOARDS, PIECE_SETS } from './look'
 import { clampLevel, estimateFor, estimates, levelFor, ownStarts, speedOf, startAt, startEstimate, updateEstimate, type Start } from './maia'
 import { openingTable, streak, type OpeningRow, type Streak } from './metrics'
 import { nextAction, type Due, type Next } from './next'
-import { addCards, dueCards, freshLeft, learnedKeys, NEW_PER_DAY, openingsDue, saveTreeCards } from './openings/cards'
+import { addCards, dueCards, freshLeft, learnedKeys, NEW_PER_DAY, openingsDue, REVIEW_CAP, saveTreeCards } from './openings/cards'
 import { OpeningExplorer } from './openings/explore'
 import { cachedPolicy, treeLevel } from './openings/policy'
 import { mastersFor, recommend } from './openings/recommend'
@@ -23,10 +23,10 @@ import { SparRun } from './openings/spar'
 import { buildTree, coverage, gameCards, unlearned, wentWrong, type Recommend, type TreeNode } from './openings/tree'
 import { analyzePending, forgetLichessAccount, getEngine, precertifyDue, saveProfile, syncAndAnalyze, warmEngine } from './pipeline'
 import { clearGame, clockOf, PlayRun, readChoices, readGame, rematch, writeChoices, type Choices } from './play'
-import { nextOpen, PracticeRun } from './practice'
+import { nextOpen, PRACTICE_CAP, practiceDoneToday, PracticeRun } from './practice'
 import { Replay } from './replay'
 import { movedTo, pageOf, type Moved, type Screen } from './routes'
-import { weeklyZeroHang } from './report'
+import { weeklyZeroHang, weekReport, type WeekReport } from './report'
 import { SAMPLES } from './samples'
 import type { Mark, Marks } from './precision'
 import { sound } from './sound'
@@ -59,6 +59,12 @@ export interface TodayData {
   streak: Streak
   weeks: { games: number; clean: number }[]
   leaks: { label: string; count: number }[]
+  week: {
+    report: WeekReport
+    blunders: number
+    drills: number
+    solved: number
+  }
 }
 
 // What is due now, for Train, the More menu and the Next button after a session
@@ -157,6 +163,7 @@ export class Ctrl {
   precisionMarks?: Marks
   private precisionMod?: typeof import('./precision')
   private queue: string[] = []
+  private secondLookIds = new Set<string>()
   private abort?: AbortController
   private refreshing?: Promise<void>
   private lastRefresh = 0
@@ -354,7 +361,7 @@ export class Ctrl {
         this.maiaStart = startEstimate(this.profile?.ratings, all)
         this.gamesCacheKey = this.gamesKey(games, analyzed)
       }
-      if (this.screen === 'train') await this.loadToday()
+      if (this.screen === 'train') await this.loadToday(all)
       if (this.screen === 'games') {
         await this.loadGames(all, done)
         this.timeProfiles = timeProfiles(all)
@@ -385,13 +392,20 @@ export class Ctrl {
     return `${games}|${analyzed}|${r?.blitz ?? ''}|${r?.rapid ?? ''}|${r?.classical ?? ''}`
   }
 
-  private async loadToday() {
+  private async loadToday(games: Game[]) {
     const now = new Date()
-    const [journal, puzzles] = await Promise.all([db.journal.toArray(), db.puzzles.toArray()])
+    const [journal, puzzles, reviews] = await Promise.all([db.journal.toArray(), db.puzzles.toArray(), db.reviews.toArray()])
+    const profile = this.profile ?? { id: 'me' as const, band: 'club' as const, bandHistory: [], swingThresholdCp: 200, marginCp: 100 }
+    const report = weekReport(games, journal, reviews, profile, now)
+    const from = +now - 7 * 24 * 3600 * 1000
+    const drills = reviews.filter(r => r.at >= from && r.at < +now + 1).length
+    const blunders = Math.round(report.thisWeek.games * report.thisWeek.hangRate)
+    const solved = report.thisWeek.solveRate !== undefined ? Math.round(drills * report.thisWeek.solveRate) : 0
     this.today = {
       streak: streak(journal),
       weeks: weeklyZeroHang(journal, now),
       leaks: topLeaks(puzzles),
+      week: { report, blunders, drills, solved },
     }
   }
 
@@ -406,16 +420,18 @@ export class Ctrl {
     ])
     const openOf = (kind: PracticeKind) => practice.filter(p => p.kind === kind && !p.cleared).length
     const openPractice = openOf('conversion') + (this.profile?.band === 'beginner' ? 0 : openOf('defense'))
+    const reviewsLeft = Math.max(0, Math.min(open.due, REVIEW_CAP - openingsDone))
+    const practiceForNext = practiceDoneToday(now) >= PRACTICE_CAP ? 0 : Math.min(PRACTICE_CAP, openPractice)
     this.due = {
       game: !!readGame(),
       puzzles: day.remaining,
       puzzlesDone: day.doneToday,
-      reviews: open.due,
+      reviews: reviewsLeft,
       fresh: open.fresh,
       openingsDone,
       practice: openPractice,
     }
-    this.nextUp = nextAction(this.due)
+    this.nextUp = nextAction({ ...this.due, practice: practiceForNext })
   }
 
   // After a graded puzzle only the puzzle counts have moved
@@ -423,7 +439,8 @@ export class Ctrl {
     const day = await dueToday()
     if (!this.due) return
     Object.assign(this.due, { puzzles: day.remaining, puzzlesDone: day.doneToday })
-    this.nextUp = nextAction(this.due)
+    const practiceForNext = practiceDoneToday() >= PRACTICE_CAP ? 0 : Math.min(PRACTICE_CAP, this.due.practice)
+    this.nextUp = nextAction({ ...this.due, practice: practiceForNext })
     this.redraw()
   }
 
@@ -588,8 +605,9 @@ export class Ctrl {
         await saveTreeCards(tree.nodes, opening.name)
         nodes = tree.nodes
       }
-      const learned = await learnedKeys(nodes.map(n => posKey(n.fen)))
-      this.learn = new LearnRun(opening, learnSet(opening, nodes, learned, room), learned, this.redraw)
+      const rep = await this.readRepertoire()
+      const learned = await learnedKeys([...nodes.map(n => posKey(n.fen)), ...allCards.map(c => c.id)])
+      this.learn = new LearnRun(opening, learnSet(opening, nodes, learned, room, allCards, rep), learned, this.redraw)
     } catch (e) {
       this.learnError = (e as Error).message
     }
@@ -831,6 +849,7 @@ export class Ctrl {
     if (this.sessionDone) return
     if (!this.queue.length) {
       this.drillFromMaia = undefined
+      this.secondLookIds.clear()
       this.queue = (await dueQueue()).puzzles.map(p => p.id)
     }
     await this.nextPuzzle()
@@ -853,6 +872,7 @@ export class Ctrl {
     this.drill = undefined
     this.drillFromMaia = undefined
     this.queue = ids
+    this.secondLookIds.clear()
     this.session = []
     this.sessionDone = false
     this.drills = []
@@ -886,9 +906,11 @@ export class Ctrl {
       this.sessionDone = true
       return this.loadDue()
     }
+    const secondLook = this.secondLookIds.has(puzzle.id)
     this.answered = false
     this.drill = new Drill(puzzle, this.redraw, {
-      record: !sample,
+      record: !sample && !secondLook,
+      secondLook,
       engine: getEngine(),
       note: sample?.why,
       arrows: sample?.arrows,
@@ -896,7 +918,14 @@ export class Ctrl {
         this.session.push(outcome)
         this.answered = true
         if (sample && (outcome === 'clean' || outcome === 'hinted')) this.ownGames = true
-        if (!sample) void this.countDue()
+        if (!sample && !secondLook) {
+          void this.countDue()
+          if ((outcome === 'missed' || outcome === 'shown') && this.queue.length > 0 && !this.secondLookIds.has(puzzle.id)) {
+            this.secondLookIds.add(puzzle.id)
+            this.queue.push(puzzle.id)
+            this.queueLeft = this.queue.length
+          }
+        }
         const drill = this.drill
         if (drill) {
           this.drills.push(drill)

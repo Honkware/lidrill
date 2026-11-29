@@ -2,7 +2,7 @@ import type { Key } from '@lichess-org/chessground/types'
 import { describe, expect, it } from 'vitest'
 import type { Engine } from './analysis/engine'
 import type { Game, Practice } from './db'
-import { findPractice, nextOpen, PracticeRun, verdict } from './practice'
+import { CLEAR_AFTER, findPractice, nextOpen, PracticeRun, verdict } from './practice'
 import { pgnMoves } from './sync/pgn'
 
 const game = (pgn: string, evals: number[], extra: Partial<Game>): Game => ({
@@ -26,6 +26,10 @@ const game = (pgn: string, evals: number[], extra: Partial<Game>): Game => ({
 describe('findPractice', () => {
   // black drops the queen on move 2 and white later only draws
   const pgn = '1. e4 e5 2. Qh5 Qh4 3. Qxh4 Nc6 4. Qh3 Nf6 5. Nc3 d6 6. d3 Be7'
+  it('clears a position after 2 successes in a row', () => {
+    expect(CLEAR_AFTER).toBe(2)
+  })
+
   it('finds a conversion position in a game that wasn\'t won', () => {
     const evals = [30, 30, 30, 900, 900, 900, 900, 900, 900, 900, 900, 900]
     const [p] = findPractice(game(pgn, evals, { result: 'draw' }))
@@ -33,6 +37,17 @@ describe('findPractice', () => {
     // lead held 4 plies from ply 5 (3.Qxh4): first player-to-move point after that is ply 8
     expect(p.ply).toBe(8)
     expect(findPractice(game(pgn, evals, { result: 'win' }))).toEqual([])
+  })
+
+  it('finds a defense position in a lost game where the player was 150 to 600 cp worse, not in saved games', () => {
+    const defPgn = '1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. d3 Nf6 5. O-O O-O 6. Nc3 d6 7. Bg5 h6'
+    const evals = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -300, -300, -300, -300]
+    const [p] = findPractice(game(defPgn, evals, { result: 'loss' }))
+    expect(p?.kind).toBe('defense')
+    expect(p?.ply).toBe(12)
+    expect(p?.startCp).toBe(-300)
+    expect(findPractice(game(defPgn, evals, { result: 'draw' }))).toEqual([])
+    expect(findPractice(game(defPgn, evals, { result: 'win' }))).toEqual([])
   })
 })
 
@@ -132,5 +147,13 @@ describe('PracticeRun', () => {
     const run = new PracticeRun(practice, engine, () => {}, undefined, fetchFn)
     await play(run, 'g1', 'f3')
     expect([run.opponent, run.last, run.lastBy, asked]).toEqual(['Stockfish', 'Nc6', 'Stockfish', []])
+  })
+
+  it('records failNote with the player move and eval drop on a loss', async () => {
+    const blunderEngine = { search: async () => ({ eval: { cp: -100 }, pv: ['b8c6'], depth: 10, multipv: 1 }) } as unknown as Engine
+    const run = new PracticeRun(practice, blunderEngine, () => {}, undefined, scripted().fetchFn)
+    run.move('g1', 'f3')
+    await expect.poll(() => run.state).toBe('lost')
+    expect(run.failNote).toBe('Nf3 dropped the eval from +6.0 to +1.0.')
   })
 })

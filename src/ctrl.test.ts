@@ -590,6 +590,42 @@ describe('with an account', () => {
     await vi.waitFor(() => expect(ctrl.gameView).toBeDefined())
     expect(ctrl.repertoireMap.get('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -')).toBe('e2e4')
   })
+
+  it('appends a missed puzzle once as an ungraded secondLook at the end of the session without looping', async () => {
+    const p1: Puzzle = { ...due, id: 'p:1', solution: ['c4f7'], solutionLen: 1, swingCp: 900 }
+    const p2: Puzzle = { ...due, id: 'p:2', solution: ['c4f7'], solutionLen: 1, swingCp: 500 }
+    await db.puzzles.bulkPut([p1, p2])
+    location.hash = ''
+    const ctrl = new Ctrl(() => {})
+    await vi.waitFor(() => expect(ctrl.drill).toBeDefined())
+
+    const firstId = ctrl.drill!.puzzle.id
+    expect([ctrl.drill!.opts.record, ctrl.drill!.opts.secondLook]).toEqual([true, false])
+    ctrl.drill!.viewSolution()
+    await vi.waitFor(() => expect(ctrl.answered).toBe(true))
+    expect(ctrl.queueLeft).toBe(2)
+
+    await ctrl.next()
+    expect(ctrl.drill!.puzzle.id).not.toBe(firstId)
+    expect([ctrl.drill!.opts.record, ctrl.drill!.opts.secondLook]).toEqual([true, false])
+    ctrl.drill!.go(ctrl.drill!.start)
+    expect(solve(ctrl.drill!)).toBe(true)
+    await vi.waitFor(() => expect(ctrl.answered).toBe(true))
+
+    const reviewsBefore = await db.reviews.count()
+    await ctrl.next()
+    expect(ctrl.drill!.puzzle.id).toBe(firstId)
+    expect([ctrl.drill!.opts.record, ctrl.drill!.opts.secondLook]).toEqual([false, true])
+
+    // Missing the second look does not re-grade or loop
+    ctrl.drill!.viewSolution()
+    await vi.waitFor(() => expect(ctrl.answered).toBe(true))
+    expect(await db.reviews.count()).toBe(reviewsBefore)
+    expect(ctrl.queueLeft).toBe(0)
+
+    await ctrl.next()
+    expect(ctrl.sessionDone).toBe(true)
+  })
 })
 
 

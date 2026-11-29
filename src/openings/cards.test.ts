@@ -5,7 +5,7 @@ import { Rating } from 'ts-fsrs'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { SearchResult } from '../analysis/engine'
 import { db } from '../db'
-import { addCards, dueCards, grade, judgeMove, learnCard, NEW_PER_DAY, openingsDue, saveTreeCards } from './cards'
+import { addCards, dueCards, grade, judgeMove, learnCard, NEW_PER_DAY, openingsDue, REVIEW_CAP, saveTreeCards } from './cards'
 import { posKey } from './repertoire'
 
 // Review wants the repertoire move but lets a nearly equal one pass as
@@ -65,6 +65,36 @@ describe('dueCards', () => {
     expect(await dueCards(['Italian Game'], now)).toEqual([])
     await grade((await db.openingCards.get(posKey(fen)))!, Rating.Good, now)
     expect(await dueCards(['Italian Game'], new Date('2026-11-15'))).toHaveLength(1)
+  })
+
+  it('ranks off-tree game-deviation cards (reach 0) ahead of high-reach mainline cards', async () => {
+    expect([NEW_PER_DAY, REVIEW_CAP]).toEqual([5, 15])
+    const now = new Date('2026-11-01')
+    const offTreeFen = at(`${line} c2c3 h7h6`)
+    await saveTreeCards(
+      [
+        { fen, moves: line.split(' '), reach: 1 },
+        { fen: at(`${line} c2c3 g8f6`), moves: `${line} c2c3 g8f6`.split(' '), reach: 0.8 },
+      ],
+      'Italian Game',
+      new Set(),
+      now,
+    )
+    await addCards(
+      [
+        {
+          fen: offTreeFen,
+          moves: `${line} c2c3 h7h6`.split(' '),
+          opening: 'Italian Game',
+          wrong: true,
+          deviation: { gameId: 'lichess:d1', played: 'h2h3', expected: 'd2d4' },
+        },
+      ],
+      now,
+    )
+    for (const c of await db.openingCards.toArray()) await grade(c, Rating.Good, now)
+    const due = await dueCards(['Italian Game'], new Date('2026-11-20'))
+    expect(due.map(c => c.id)).toEqual([posKey(offTreeFen), posKey(fen), posKey(at(`${line} c2c3 g8f6`))])
   })
 })
 

@@ -5,7 +5,7 @@ import type { Engine } from '../analysis/engine'
 import { db, type Eval, type OpeningCard, type OpeningDeviation } from '../db'
 import { nextCard } from '../train'
 import { fromFen, norm, posKey } from './repertoire'
-import { WRONG_BOOST, type TreeNode } from './tree'
+import type { TreeNode } from './tree'
 
 // Opening cards, one per position with the player to move, on the same FSRS
 // schedule as the puzzles. A card is taught first, in a learn line, and
@@ -14,10 +14,12 @@ import { WRONG_BOOST, type TreeNode } from './tree'
 // One move each, so a set stays short next to the 12 daily puzzles
 export const SET_SIZE = 10
 
-// New positions taught a day, across openings: one review set's worth, so
-// what a day teaches comes back as about a set of reviews rather than the
-// hundreds of positions in a whole tree
-export const NEW_PER_DAY = 10
+// New positions taught a day, across openings, so what a day teaches comes
+// back as a manageable review load rather than a whole tree
+export const NEW_PER_DAY = 5
+
+// Daily opening review cap across openings
+export const REVIEW_CAP = 15
 
 // A different move Stockfish puts within 30 cp of the repertoire move is
 // playable, Hard rather than Again
@@ -57,7 +59,7 @@ export async function openingsDue(now = new Date()): Promise<{ due: number; fres
   return { due, fresh: Math.min(left, await freshLeft(now)) }
 }
 
-const worth = (c: OpeningCard) => c.reach * (c.wrong ? WRONG_BOOST : 1)
+const worth = (c: OpeningCard) => (c.wrong || c.deviation ? 2 : 0) + c.reach
 
 // New positions get a card; known ones keep their schedule and take the
 // tree's current chance of being reached. Without wrong, known cards keep

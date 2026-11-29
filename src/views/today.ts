@@ -17,6 +17,7 @@ export function todayView(ctrl: Ctrl): VNode {
     dayBar(d),
     streakLine(ctrl),
     leaksLine(ctrl),
+    weekLine(ctrl),
     rows(ctrl, n),
     ctrl.error ? errorLine(ctrl.error) : null,
   ])
@@ -89,6 +90,21 @@ function leaksLine(ctrl: Ctrl): VNode | null {
     el('span', 'font-medium text-fg', 'Top leaks:'),
     ...leaks.map(l => el('span', 'rounded-md border border-line bg-surface px-2 py-0.5 tabular-nums', `${l.label} (${l.count})`)),
   ])
+}
+
+function weekLine(ctrl: Ctrl): VNode | null {
+  const w = ctrl.today?.week
+  if (!w) return null
+  const { games } = w.report.thisWeek
+  if (!games && !w.drills) return null
+  const parts: string[] = []
+  if (games) {
+    const g = `${games} ${games === 1 ? 'game' : 'games'}`
+    const b = `${w.blunders} ${w.blunders === 1 ? 'blunder' : 'blunders'}`
+    parts.push(`${g}, ${b}`)
+  }
+  if (w.drills) parts.push(`${w.solved}/${w.drills} drills solved`)
+  return el('p', 'px-1 text-xs tabular-nums text-dim', `This week: ${parts.join(' · ')}`)
 }
 
 const row = (href: string, name: string, value: string) =>

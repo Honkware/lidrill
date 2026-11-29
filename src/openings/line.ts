@@ -82,7 +82,7 @@ export class LinePlay {
   ply = 0
   color: 'white' | 'black' = 'white'
   turn: Turn = 'auto'
-  wrong = 0 // at the position on the board
+  wrongCount = 0 // wrong tries at the position on the board
   help = 0 // 1 the piece to move, 2 the arrow, 3 the solution played out
   tried?: string // SAN of the last wrong move there
   last?: Resolved
@@ -101,7 +101,7 @@ export class LinePlay {
   }
 
   get grade(): Grade {
-    return this.help >= 2 ? SHOWN : this.wrong || this.help ? HELPED : FIRST_TRY
+    return this.help >= 2 || this.wrongCount >= 2 ? Rating.Again : this.wrongCount === 1 || this.help === 1 ? Rating.Hard : Rating.Good
   }
 
   get asking(): boolean {
@@ -110,7 +110,7 @@ export class LinePlay {
 
   // The hint ladder and Skip, from the HINT_AFTER-th wrong try
   get offered(): boolean {
-    return this.asking && (this.wrong >= HINT_AFTER || this.help > 0)
+    return this.asking && (this.wrongCount >= HINT_AFTER || this.help > 0)
   }
 
   get canHelp(): boolean {
@@ -185,7 +185,7 @@ export class LinePlay {
   }
 
   private step() {
-    this.wrong = 0
+    this.wrongCount = 0
     this.help = 0
     this.tried = undefined
     if (this.ply >= this.line.length) {
@@ -238,7 +238,7 @@ export class LinePlay {
         return this.o.redraw()
       }
     }
-    this.wrong++
+    this.wrongCount++
     this.tried = makeSan(this.pos, parseUci(played)!)
     sound.bad()
     this.state = 'your-move'

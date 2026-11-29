@@ -16,15 +16,39 @@ import { landSound, sound } from './sound'
 // Conversion and defense drills: positions from the player's own games,
 // played out against Maia at about the player's level, because a human-like
 // defender is what a real game has. Stockfish's eval after each of the
-// player's moves decides the result. Cleared after 3 successes in a row.
+// player's moves decides the result. Cleared after 2 successes in a row.
 
-export const CLEAR_AFTER = 3
+export const CLEAR_AFTER = 2
+export const PRACTICE_CAP = 1
 const VALUE = { pawn: 1, knight: 3, bishop: 3, rook: 5, queen: 9, king: 0 }
+
+function practiceDayKey(now = new Date()): string {
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return `lidrill.practiceDone.${y}-${m}-${d}`
+}
+
+export function practiceDoneToday(now = new Date()): number {
+  try {
+    return Number(localStorage.getItem(practiceDayKey(now))) || 0
+  } catch {
+    return 0
+  }
+}
+
+export function recordPracticeDone(now = new Date()): void {
+  try {
+    localStorage.setItem(practiceDayKey(now), String(practiceDoneToday(now) + 1))
+  } catch {
+    // storage disabled
+  }
+}
 
 // Conversion: a game not won after holding a 5-point material lead for 4
 // plies; the drill starts where the lead was first established, player to
-// move. Defense: a game not lost after being 150 cp worse; it starts at the
-// first such position.
+// move. Defense: a lost game after being 150 to 600 cp worse; it starts at
+// the first such position.
 export function findPractice(game: Game): Practice[] {
   if (!game.analyzedAt) return []
   const pos = Chess.default()
@@ -43,7 +67,7 @@ export function findPractice(game: Game): Practice[] {
     const cp = m.eval ? povCp(m.eval, game.color) : undefined
     if (!conversion && game.result !== 'win' && run >= 4 && playerToMove && !pos.isEnd() && cp !== undefined && cp >= 300)
       conversion = { id: `${game.id}:${ply}:conversion`, gameId: game.id, ply, fen, kind: 'conversion', startCp: cp, streak: 0, attempts: 0, cleared: false }
-    if (!defense && game.result !== 'loss' && ply > 10 && playerToMove && !pos.isEnd() && cp !== undefined && cp <= -150 && cp > -600 && !m.book)
+    if (!defense && game.result === 'loss' && ply > 10 && playerToMove && !pos.isEnd() && cp !== undefined && cp <= -150 && cp > -600 && !m.book)
       defense = { id: `${game.id}:${ply}:defense`, gameId: game.id, ply, fen, kind: 'defense', startCp: cp, streak: 0, attempts: 0, cleared: false }
   })
   if (conversion) out.push(conversion)
@@ -77,12 +101,15 @@ export function verdict(kind: PracticeKind, startCp: number, cp: number, movesPl
   return undefined
 }
 
+const formatCp = (cp: number) => `${cp > 0 ? '+' : ''}${(cp / 100).toFixed(1)}`
+
 export class PracticeRun {
   state: RunState = 'your-move'
   moves = 0
   cp: number
   last?: string // SAN of the last reply
   lastBy?: 'Maia' | 'Stockfish'
+  failNote?: string
   readonly practice: Practice
   private pos: Chess
   private cg?: Api
@@ -150,6 +177,8 @@ export class PracticeRun {
 
   private async onUci(uci: string) {
     const move = parseUci(uci)!
+    const san = makeSan(this.pos, move)
+    const prevCp = this.cp
     const capture = this.pos.board.get(move.to) !== undefined || move.to === this.pos.epSquare
     this.maia?.moves.push(makeUci(normalizeMove(this.pos, move)))
     this.pos.play(move)
@@ -159,13 +188,23 @@ export class PracticeRun {
     this.redraw()
     sound[landSound(capture, this.pos.isCheck())]()
     if (this.pos.isCheckmate()) return this.end('won')
-    if (this.pos.isEnd()) return this.end(this.practice.kind === 'defense' ? 'won' : 'lost') // a draw holds, but doesn't convert
+    if (this.pos.isEnd()) {
+      if (this.practice.kind !== 'defense') this.failNote = `${san} allowed a draw.`
+      return this.end(this.practice.kind === 'defense' ? 'won' : 'lost') // a draw holds, but doesn't convert
+    }
 
     const [reply, human] = await Promise.all([this.engine.search(makeFen(this.pos.toSetup()), DEPTH), this.askMaia()])
     // The search is from the engine's side: flip it for the player
     this.cp = -povCp(reply.eval, 'white')
     const early = verdict(this.practice.kind, this.practice.startCp, this.cp, this.moves)
-    if (early === 'lost' || !reply.pv[0]) return this.end(early ?? 'lost')
+    if (early === 'lost' || !reply.pv[0]) {
+      const drop = prevCp - this.cp
+      this.failNote =
+        drop >= 50
+          ? `${san} dropped the eval from ${formatCp(prevCp)} to ${formatCp(this.cp)}.`
+          : `${san} let the position slip (${formatCp(this.cp)}).`
+      return this.end(early ?? 'lost')
+    }
     const replyMove = human ?? parseUci(reply.pv[0])!
     this.last = makeSan(this.pos, replyMove)
     this.lastBy = human ? 'Maia' : 'Stockfish'
@@ -173,8 +212,14 @@ export class PracticeRun {
     const took = this.pos.board.get(replyMove.to) !== undefined || replyMove.to === this.pos.epSquare
     this.pos.play(replyMove)
     sound[landSound(took, this.pos.isCheck())]()
-    if (this.pos.isCheckmate()) return this.end('lost')
-    if (this.pos.isEnd()) return this.end(this.practice.kind === 'defense' ? 'won' : 'lost')
+    if (this.pos.isCheckmate()) {
+      this.failNote = `${san} allowed ${this.last}.`
+      return this.end('lost')
+    }
+    if (this.pos.isEnd()) {
+      if (this.practice.kind !== 'defense') this.failNote = `${san} allowed a draw.`
+      return this.end(this.practice.kind === 'defense' ? 'won' : 'lost')
+    }
     if (early) return this.end(early)
     this.state = 'your-move'
     this.sync(makeUci(replyMove))
@@ -202,6 +247,7 @@ export class PracticeRun {
     if (result === 'won') sound.win()
     else sound.lose()
     this.sync()
+    recordPracticeDone()
     const p = this.practice
     const streak = result === 'won' ? p.streak + 1 : 0
     await db.practice.update(p.id, { streak, attempts: p.attempts + 1, cleared: p.cleared || streak >= CLEAR_AFTER })

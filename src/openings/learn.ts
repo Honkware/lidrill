@@ -1,7 +1,7 @@
 import { Chess } from 'chessops/chess'
 import { parseUci } from 'chessops/util'
 import { Rating } from 'ts-fsrs'
-import { db, type Opening } from '../db'
+import { db, type Opening, type OpeningCard } from '../db'
 import { grade, isLearned, learnCard } from './cards'
 import { LinePlay, type Resolved } from './line'
 import { keyOf, openingArg, posKey, startsWith } from './repertoire'
@@ -62,11 +62,13 @@ const same = (a: string[], b: string[]) => a.length === b.length && startsWith(a
 
 // The next line to learn: the opening's moves, then the repertoire move at
 // the player's turns and, at the opponent's, the likeliest reply that still
-// has a position to learn at or below it. It ends after the last new
-// position along the way. Empty when nothing is left to learn.
-export function learnLine(opening: Opening, nodes: TreeNode[], learned: Set<string>): string[] {
+// has a position to learn at or below it (with wrong/deviation branches
+// ahead of plain reach). It ends after the last new position along the way.
+// Empty when nothing is left to learn.
+export function learnLine(opening: Opening, nodes: TreeNode[], learned: Set<string>, wrong?: Set<string>): string[] {
   const left = nodes.filter(n => n.answer && !learned.has(posKey(n.fen)))
   const ahead = (line: string[]) => left.some(n => startsWith(n.moves, line))
+  const badAhead = (line: string[]) => !!wrong?.size && left.some(n => wrong.has(posKey(n.fen)) && startsWith(n.moves, line))
   if (!left.length) return []
   const line = [...opening.moves]
   for (;;) {
@@ -76,23 +78,72 @@ export function learnLine(opening: Opening, nodes: TreeNode[], learned: Set<stri
       line.push(here.answer)
       continue
     }
-    const next = nodes.filter(n => n.moves.length === line.length + 1 && startsWith(n.moves, line) && ahead(n.moves)).sort((a, b) => b.reach - a.reach)[0]
+    const next = nodes
+      .filter(n => n.moves.length === line.length + 1 && startsWith(n.moves, line) && ahead(n.moves))
+      .sort((a, b) => Number(badAhead(b.moves)) - Number(badAhead(a.moves)) || b.reach - a.reach)[0]
     if (!next) break
     line.push(next.moves.at(-1)!)
   }
   return line
 }
 
-// A set of lines: whole lines while their new positions fit in room, and
-// the first line cut short after room new positions when it alone has
-// more. fresh lists the set's new positions in the order they come up.
-export function learnSet(opening: Opening, nodes: TreeNode[], learned: Set<string>, room: number): { lines: string[][]; fresh: string[] } {
+// A set of lines: off-tree wrong/deviation cards first (built directly from
+// their game moves plus the repertoire move), then whole tree lines while
+// their new positions fit in room, and the first line cut short after room
+// new positions when it alone has more. fresh lists the set's new positions
+// in the order they come up.
+export function learnSet(
+  opening: Opening,
+  nodes: TreeNode[],
+  learned: Set<string>,
+  room: number,
+  cards?: OpeningCard[],
+  rep?: Map<string, string>,
+): { lines: string[][]; fresh: string[] } {
   const answers = new Map(nodes.filter(n => n.answer).map(n => [posKey(n.fen), n.answer]))
   const known = new Set(learned)
   const lines: string[][] = []
   const fresh: string[] = []
+  const wrongIds = new Set((cards ?? []).filter(c => c.opening === opening.name && (c.wrong || !!c.deviation)).map(c => c.id))
+  const offTree = (cards ?? []).filter(
+    c => c.opening === opening.name && (c.wrong || !!c.deviation) && !isLearned(c) && !known.has(c.id) && (!answers.has(c.id) || c.reach === 0),
+  )
+  for (const c of offTree) {
+    if (fresh.length >= room) break
+    if (known.has(c.id)) continue
+    const answer = rep?.get(c.id) ?? c.deviation?.expected
+    if (!answer) continue
+    const line = [...c.moves, answer]
+    const pos = Chess.default()
+    let valid = true
+    const here: [string, number][] = []
+    for (const [i, m] of line.entries()) {
+      const move = parseUci(m)
+      if (!move || !pos.isLegal(move)) {
+        valid = false
+        break
+      }
+      const k = keyOf(pos)
+      const expected = k === c.id ? answer : answers.get(k)
+      if (expected === m && !known.has(k) && !here.some(h => h[0] === k)) here.push([k, i])
+      pos.play(move)
+    }
+    if (!valid || !here.length) continue
+    const left = room - fresh.length
+    let chosen = here
+    if (here.length > left) {
+      if (lines.length) continue
+      const target = here.find(h => h[0] === c.id)
+      chosen = target ? [target] : here.slice(0, left)
+    }
+    lines.push(line)
+    for (const [k] of chosen) {
+      known.add(k)
+      fresh.push(k)
+    }
+  }
   while (fresh.length < room) {
-    let line = learnLine(opening, nodes, known)
+    let line = learnLine(opening, nodes, known, wrongIds)
     const here: [string, number][] = [] // a new position and the ply its move is at
     const pos = Chess.default()
     for (const [i, m] of line.entries()) {

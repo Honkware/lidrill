@@ -144,12 +144,15 @@ function practiceSummary(ctrl: Ctrl): VNode {
   const won = run.state === 'won'
   const all = [...ctrl.practiceRun, { practice: p, won }]
   const next = nextOpen(ctrl.practiceList ?? [], p.kind, p.id)
-  return summary(ctrl, {
-    score: RESULT[p.kind][won ? 0 : 1],
-    tone: won ? 'good' : 'bad',
-    marks: all.map(r => (r.won ? 'good' : 'bad')),
-    counts: [['Eval', pawns(run.cp)], ['Your moves', run.moves]],
-    missed: ctrl.practiceRun.filter(r => !r.won).map(r => ({ text: moveMeta(r.practice), open: `#/practice/${encodeURIComponent(r.practice.id)}` })),
-    more: [next ? button('Next position', () => void ctrl.nextPosition(p.kind)) : null, button('Try again', () => ctrl.retryPractice(), 'plain')].filter(b => b !== null),
-  })
+  return el('div', 'space-y-3', [
+    !won && run.failNote ? el('p', 'rounded-lg border border-line bg-surface px-3.5 py-2.5 text-sm', run.failNote) : null,
+    summary(ctrl, {
+      score: RESULT[p.kind][won ? 0 : 1],
+      tone: won ? 'good' : 'bad',
+      marks: all.map(r => (r.won ? 'good' : 'bad')),
+      counts: [['Eval', pawns(run.cp)], ['Your moves', run.moves]],
+      missed: ctrl.practiceRun.filter(r => !r.won).map(r => ({ text: moveMeta(r.practice), open: `#/practice/${encodeURIComponent(r.practice.id)}` })),
+      more: [next ? button('Next position', () => void ctrl.nextPosition(p.kind)) : null, button('Try again', () => ctrl.retryPractice(), 'plain')].filter(b => b !== null),
+    }),
+  ])
 }

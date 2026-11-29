@@ -1,5 +1,6 @@
+import { createEmptyCard } from 'ts-fsrs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { db, type Opening } from '../db'
+import { db, type Opening, type OpeningCard } from '../db'
 import { isLearned, saveTreeCards } from './cards'
 import { clearLearn, LearnRun, learnLine, learnSet, readLearn } from './learn'
 import type { Reply } from './policy'
@@ -61,6 +62,12 @@ describe('learnLine', () => {
   it('is empty once every position is learned', async () => {
     expect(await lineFor([`${o} a7a6`, `${o} a7a6 a2a4 e8h8`, `${o} e8h8`, `${o} e8h8 f1e1 a7a6`])).toBe('')
   })
+
+  it('prefers a branch with a wrong/deviation position ahead of a higher-reach mainline branch', async () => {
+    const { nodes } = await buildTree(opening, rep, policy)
+    const wrong = new Set([key(`${o} e8h8 f1e1 a7a6`)])
+    expect(learnLine(opening, nodes, new Set(), wrong)).toEqual([...opening.moves, 'e8h8', 'f1e1', 'a7a6', 'a2a4'])
+  })
 })
 
 describe('learnSet', () => {
@@ -84,6 +91,26 @@ describe('learnSet', () => {
   it('cuts the first line short when it alone has more new positions than the room', async () => {
     expect(await setFor(1)).toEqual({ lines: ['a7a6 a2a4'], fresh: [key(`${o} a7a6`)] })
     expect(await setFor(0)).toEqual({ lines: [], fresh: [] })
+  })
+
+  it('puts an off-tree game-deviation card (reach 0, wrong) first before generic mainline lines', async () => {
+    const { nodes } = await buildTree(opening, rep, policy)
+    const offMoves = [...opening.moves, 'h7h6']
+    const offId = key(offMoves.join(' '))
+    const extRep = new Map([...rep, [offId, 'f1e1']])
+    const offCard: OpeningCard = {
+      id: offId,
+      opening: opening.name,
+      moves: offMoves,
+      reach: 0,
+      wrong: true,
+      deviation: { gameId: 'lichess:dev1', played: 'h2h3', expected: 'f1e1' },
+      card: createEmptyCard(new Date('2026-11-20')),
+    }
+    const set = learnSet(opening, nodes, new Set(), 5, [offCard], extRep)
+    expect(set.lines[0]).toEqual([...offMoves, 'f1e1'])
+    expect(set.fresh[0]).toBe(offId)
+    expect(set.lines.slice(1).map(l => l.slice(opening.moves.length).join(' '))).toEqual(['a7a6 a2a4 e8h8 f1e1', 'e8h8 f1e1 a7a6 a2a4'])
   })
 })
 

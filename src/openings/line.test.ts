@@ -29,24 +29,29 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('LinePlay', () => {
-  it('grades a first try Good and a move found after wrong tries Hard, and keeps the line going', async () => {
+  it('grades a first try Good, 1 wrong try Hard, and 2+ wrong tries Again, while keeping the line going', async () => {
     const p = play()
     await p.move('e2e4')
     await reply()
-    for (const m of ['a2a3', 'h2h3', 'b2b3']) await p.move(m)
-    expect([p.state, p.ply, p.tried]).toEqual(['your-move', 2, 'b3'])
+    await p.move('a2a3')
+    expect([p.state, p.ply, p.wrongCount, p.tried]).toEqual(['your-move', 2, 1, 'a3'])
     await p.move('g1f3')
-    expect(grades()).toEqual([Rating.Good, Rating.Hard])
+    await reply()
+    expect(p.wrongCount).toBe(0)
+    for (const m of ['a2a3', 'h2h3', 'b2b3']) await p.move(m)
+    expect([p.state, p.ply, p.wrongCount, p.tried]).toEqual(['your-move', 4, 3, 'b3'])
+    await p.move('f1c4')
+    expect(grades()).toEqual([Rating.Good, Rating.Hard, Rating.Again])
   })
 
   it('offers the hint only from the second wrong try, marks the piece, then shows the arrow', async () => {
     const p = play()
     await p.move('a2a3')
-    expect(p.offered).toBe(false)
+    expect([p.offered, p.grade]).toEqual([false, Rating.Hard])
     await p.move('h2h3')
-    expect(p.offered).toBe(true)
+    expect([p.offered, p.grade]).toEqual([true, Rating.Again])
     p.hint()
-    expect([p.help, p.grade]).toEqual([1, Rating.Hard])
+    expect([p.help, p.grade]).toEqual([1, Rating.Again])
     p.hint()
     expect([p.help, p.grade]).toEqual([2, Rating.Again])
     await p.move('e2e4')
@@ -88,7 +93,7 @@ describe('LinePlay', () => {
   it('takes a playable other move as Hard with the offer, and snaps back a bad one', async () => {
     const p = play({ judge })
     await p.move('a2a3')
-    expect([p.state, p.wrong]).toEqual(['your-move', 1])
+    expect([p.state, p.wrongCount]).toEqual(['your-move', 1])
     await p.move('d2d4')
     expect(p.state).toBe('offer')
     expect(got).toEqual([{ key: expect.any(String), moves: [], san: 'd4', grade: Rating.Hard, offer: 'd2d4' }])
