@@ -3,17 +3,17 @@ import { el } from '../el'
 
 type Kind = 'primary' | 'plain' | 'quiet'
 
-// 44px touch targets on mobile, tighter desktop heights for secondary/tool/icon buttons.
+// 44px touch targets on coarse pointers/mobile, tighter desktop heights for secondary/tool/icon buttons.
 const SIZE = {
-  md: 'min-h-11 px-4 text-base sm:min-h-10',
-  sm: 'min-h-11 px-3.5 text-sm sm:min-h-8 sm:px-3',
-  icon: 'size-11 shrink-0 sm:size-9',
-  fill: 'min-h-11 text-sm sm:min-h-9',
+  md: 'touch-btn min-h-11 px-4 text-base sm:min-h-10',
+  sm: 'touch-btn min-h-11 px-3.5 text-sm sm:min-h-8 sm:px-3',
+  icon: 'touch-icon size-11 shrink-0 sm:size-9',
+  fill: 'touch-btn min-h-11 text-sm sm:min-h-9',
 }
 
 const KIND = {
   primary: 'bg-accent text-bg shadow-xs not-disabled:hover:brightness-110 not-disabled:active:brightness-95',
-  plain: 'border border-line bg-raised not-disabled:hover:brightness-110 not-disabled:active:brightness-95',
+  plain: 'border border-line-control bg-raised not-disabled:hover:brightness-110 not-disabled:active:brightness-95',
   quiet: 'text-dim not-disabled:hover:bg-hover not-disabled:active:bg-press',
 }
 

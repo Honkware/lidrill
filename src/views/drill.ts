@@ -277,7 +277,7 @@ function whyPart(d: Drill): VNode | null {
   if (!w || !d.showWhy) return null
   if (w.loading && !w.slots) {
     const [done, total] = w.progress ?? [0, 0]
-    return el('p', 'mt-3 animate-pulse text-sm text-dim', total ? `Checking with Stockfish, ${done} of ${total}...` : 'Explaining...')
+    return el('p', 'mt-3 text-sm text-dim', total ? `Checking with Stockfish, ${done} of ${total}...` : 'Explaining...')
   }
   if (w.error && !w.slots) return errorLine(w.error, 'mt-3')
   const slot = (name: string) => w.slots?.find(s => s.slot === name)?.segments ?? []

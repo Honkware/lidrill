@@ -150,7 +150,7 @@ export function cevalBox(ceval: Ceval, onPlayLine: (ucis: string[]) => void, fen
       scoreText,
     ),
     ceval.enabled && ceval.depth > 0
-      ? el('span', 'ceval-depth font-mono text-[11px] tabular-nums text-dim', { attrs: { 'data-ceval-depth': String(ceval.depth) } }, `d${ceval.depth}`)
+      ? el('span', 'ceval-depth font-mono text-xs tabular-nums text-dim', { attrs: { 'data-ceval-depth': String(ceval.depth) } }, `d${ceval.depth}`)
       : null,
     el('div', 'ml-auto flex items-center gap-1.5', [threatBtn, engineSwitch]),
   ])
@@ -169,7 +169,7 @@ export function cevalBox(ceval: Ceval, onPlayLine: (ucis: string[]) => void, fen
         on: { click: () => ucis.length && onPlayLine(ucis) },
       },
       [
-        el('span', 'w-12 shrink-0 rounded bg-raised/75 px-1 py-0.5 text-center font-mono text-[11px] font-semibold tabular-nums text-fg', lineEval || '-'),
+        el('span', 'w-12 shrink-0 rounded bg-raised/75 px-1 py-0.5 text-center font-mono text-xs font-semibold tabular-nums text-fg', lineEval || '-'),
         el('span', 'min-w-0 flex-1 truncate text-fg/85 transition-colors group-hover:text-fg', movesText),
       ],
     )

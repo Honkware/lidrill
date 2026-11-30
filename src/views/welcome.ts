@@ -9,7 +9,7 @@ export const chesscomField = (ctrl: Ctrl, label: string) =>
     'flex gap-2',
     { on: { submit: e => (e.preventDefault(), ctrl.setChesscom((document.getElementById('cc-user') as HTMLInputElement).value)) } },
     [
-      el('input', 'min-h-11 min-w-0 flex-1 rounded-lg border border-line bg-raised px-3 transition-colors focus:border-accent', {
+      el('input', 'min-h-11 min-w-0 flex-1 rounded-lg border border-line-control bg-raised px-3 text-base transition-colors focus:border-accent sm:text-sm', {
         attrs: { id: 'cc-user', value: ctrl.profile?.chesscomUser ?? '', placeholder: 'Chess.com username', autocomplete: 'off', autocapitalize: 'none', spellcheck: false },
       }),
       el('button', btnClass('plain'), { attrs: { type: 'submit' } }, label),
@@ -23,7 +23,7 @@ export const syncCodeField = (ctrl: Ctrl) =>
       'flex gap-2',
       { on: { submit: e => (e.preventDefault(), void ctrl.joinSyncCode((document.getElementById('sync-code') as HTMLInputElement).value)) } },
       [
-        el('input', 'min-h-11 min-w-0 flex-1 rounded-lg border border-line bg-raised px-3 font-mono text-sm transition-colors focus:border-accent', {
+        el('input', 'min-h-11 min-w-0 flex-1 rounded-lg border border-line-control bg-raised px-3 font-mono text-base transition-colors focus:border-accent sm:text-sm', {
           attrs: { id: 'sync-code', placeholder: 'Sync code', 'aria-label': 'Sync code from your other device', autocomplete: 'off', autocapitalize: 'none', spellcheck: false },
         }),
         el('button', btnClass('plain'), { attrs: { type: 'submit' } }, 'Use code'),

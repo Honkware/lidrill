@@ -19,6 +19,7 @@
   --color-press: color-mix(in oklab, var(--color-fg) 14%, transparent);
   --color-line: color-mix(in oklab, var(--color-fg) 9%, transparent);
   --color-line-strong: color-mix(in oklab, var(--color-fg) 16%, transparent);
+  --color-line-control: color-mix(in oklab, var(--color-fg) 22%, transparent);
   --font-sans: 'Red Hat Text', system-ui, sans-serif;
   --font-display: 'Red Hat Display', system-ui, sans-serif;
 }
@@ -39,16 +40,24 @@ html[data-theme='light'] {
   --color-blunder: hsl(0 68% 45%);
   --color-line: color-mix(in oklab, var(--color-fg) 11%, transparent);
   --color-line-strong: color-mix(in oklab, var(--color-fg) 18%, transparent);
+  --color-line-control: color-mix(in oklab, var(--color-fg) 24%, transparent);
   color-scheme: light;
 }
 html { color-scheme: dark; }
 
 @layer base {
+  h1, h2, h3 { text-wrap: balance; }
+  p { text-wrap: pretty; }
   :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
   /* Inside the box where the box fills its row, so neighbours don't cover it */
   input:focus-visible, textarea:focus-visible, .moves .mv:focus-visible { outline-offset: -2px; }
   /* An accent ring inside an accent fill would not show */
   .moves .mv.active:focus-visible { outline-color: var(--color-bg); }
+}
+
+@media (pointer: coarse) {
+  .touch-btn { min-height: 44px; }
+  .touch-icon { min-width: 44px; min-height: 44px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

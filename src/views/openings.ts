@@ -208,7 +208,7 @@ function resolvedBox(r?: Resolved): VNode | null {
 
 // The box for an asked move, the same in Learn's practice and in Review
 function askBox(p: LinePlay): VNode | null {
-  if (p.state === 'judging') return el('p', 'animate-pulse text-sm text-dim', 'Checking...')
+  if (p.state === 'judging') return el('p', 'text-sm text-dim', 'Checking...')
   if (p.state === 'solution') return result('bad', 'Solution', p.answerSan)
   if (p.state === 'your-move' && p.tried) return result('bad', 'Try again', p.tried)
   if (p.asking) return prompt(p.help >= 2 ? 'Play the arrow' : 'Your move')
@@ -240,7 +240,7 @@ const noteList = (rows: NoteRow[]) =>
 const marksRow = (marks: Mark[], current: number, name: string, streak?: number) =>
   el('div', 'flex items-center gap-3', [
     el('div', 'min-w-0 flex-1', [dots(marks, current, name)]),
-    streak === undefined ? null : el('span', 'shrink-0 text-xs tabular-nums text-dim', { attrs: { title: 'Moves found on the first try in a row' } }, `In a row ${streak}`),
+    streak === undefined ? null : el('span', 'shrink-0 text-xs tabular-nums text-dim', { attrs: { title: 'Moves found on the first try in a row' } }, `Streak ${streak}`),
   ])
 
 // The last few moves before a position, for a row
@@ -569,7 +569,7 @@ function candidatesBox(e: OpeningExplorer): VNode {
           e.isPlayerTurn && !c.isRep
             ? el(
                 'button',
-                'w-10 rounded border border-line bg-raised px-1.5 py-0.5 text-[11px] font-medium text-dim transition-colors hover:bg-hover hover:text-fg',
+                'w-10 rounded border border-line-control bg-raised px-1.5 py-0.5 text-xs font-medium text-dim transition-colors hover:bg-hover hover:text-fg',
                 { attrs: { type: 'button', title: `Set ${c.san} as repertoire move` }, on: { click: () => void e.setRepMove(c.uci) } },
                 'Set',
               )
@@ -588,7 +588,7 @@ function moveNoteBox(e: OpeningExplorer): VNode | null {
     void e.saveNote(input.value)
   }
   return el('div', 'px-3.5 py-2.5', [
-    el('input', 'w-full rounded-md border border-line bg-raised px-2.5 py-1.5 text-xs text-fg placeholder:text-dim focus:border-accent focus:outline-none', {
+    el('input', 'w-full rounded-md border border-line-control bg-raised px-2.5 py-1.5 text-base text-fg placeholder:text-dim focus:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 sm:text-xs', {
       key: `note:${key}`,
       attrs: { type: 'text', placeholder: 'Add a note for this move...', 'aria-label': 'Move note' },
       props: { value: e.currentNote },
