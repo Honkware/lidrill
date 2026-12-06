@@ -12,14 +12,14 @@ const SIZE = {
 }
 
 const KIND = {
-  primary: 'bg-accent text-bg shadow-xs not-disabled:hover:brightness-110 not-disabled:active:brightness-95',
-  plain: 'border border-line-control bg-raised not-disabled:hover:brightness-110 not-disabled:active:brightness-95',
-  quiet: 'text-dim not-disabled:hover:bg-hover not-disabled:active:bg-press',
+  primary: 'btn-primary bg-accent text-bg not-disabled:hover:brightness-105 not-disabled:active:brightness-95',
+  plain: 'btn-plain border border-line-control bg-raised/90 text-fg not-disabled:hover:bg-raised not-disabled:hover:brightness-105 not-disabled:active:brightness-95',
+  quiet: 'text-dim not-disabled:hover:bg-hover not-disabled:hover:text-fg not-disabled:active:bg-press',
 }
 
 // For a button that needs its own attributes, or a label or link drawn as one
 export const btnClass = (kind: Kind = 'primary', size: keyof typeof SIZE = 'md') =>
-  `inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${SIZE[size]} ${KIND[kind]}`
+  `inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-[background-color,border-color,color,filter] duration-150 disabled:cursor-not-allowed disabled:opacity-50 ${SIZE[size]} ${KIND[kind]}`
 
 export const button = (label: VNodeChildren, onClick: () => void, kind: Kind = 'primary', disabled = false) =>
   el('button', btnClass(kind), { attrs: { disabled, type: 'button' }, on: { click: onClick } }, label)
@@ -28,7 +28,7 @@ export const button = (label: VNodeChildren, onClick: () => void, kind: Kind = '
 // card it takes -mx-4 sm:-mx-5 so the rows reach the card's edges.
 export const rowList = (rows: VNode[], extra = '') => el('ul', `divide-y divide-line ${extra}`, rows)
 
-const ROW = 'flex min-h-11 w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-hover focus-visible:-outline-offset-2 active:bg-press sm:px-5'
+const ROW = 'flex min-h-11 w-full items-center gap-3 px-4 py-3 text-left transition-colors duration-150 hover:bg-hover focus-visible:-outline-offset-2 active:bg-press sm:px-5'
 
 export const listRow = (to: string | (() => void), children: VNodeChildren) =>
   el('li', [typeof to === 'string' ? el('a', ROW, { attrs: { href: to } }, children) : el('button', ROW, { attrs: { type: 'button' }, on: { click: to } }, children)])
@@ -39,17 +39,17 @@ export const listRow = (to: string | (() => void), children: VNodeChildren) =>
 export function segmented<T extends string>(name: string, opts: [T, string, string?][], current: T | undefined, pick: (v: T) => void): VNode {
   return el(
     'div',
-    'grid auto-cols-fr grid-flow-col gap-[3px] rounded-lg border border-line bg-raised p-[3px]',
+    'field-recessed grid auto-cols-fr grid-flow-col gap-1 rounded-xl border border-line bg-raised/80 p-1',
     { attrs: { role: 'group', 'aria-label': name } },
     opts.map(([v, text, spoken]) => {
       const on = v === current
       return el(
         'button',
         // 44px to tap on a phone; seven options still fit a 375px screen at 41px each
-        'h-11 rounded-md text-xs font-medium tabular-nums transition-colors focus-visible:-outline-offset-2 focus-visible:outline-fg sm:h-9',
+        'h-11 rounded-lg text-xs font-medium tabular-nums transition-[background-color,color] duration-150 focus-visible:-outline-offset-2 focus-visible:outline-fg sm:h-9',
         {
           attrs: { type: 'button', 'aria-pressed': String(on), ...(spoken && { 'aria-label': spoken, title: spoken }) },
-          class: { 'bg-accent': on, 'text-bg': on, 'shadow-xs': on, 'hover:bg-hover': !on, 'active:bg-press': !on },
+          class: { 'bg-accent': on, 'text-bg': on, 'btn-primary': on, 'text-dim': !on, 'hover:bg-hover': !on, 'hover:text-fg': !on, 'active:bg-press': !on },
           on: { click: () => pick(v) },
         },
         text,
@@ -58,7 +58,7 @@ export function segmented<T extends string>(name: string, opts: [T, string, stri
   )
 }
 
-export const card = (children: VNodeChildren, extra = '') => el('section', `rounded-lg border border-line bg-surface p-4 sm:p-5 ${extra}`, children)
+export const card = (children: VNodeChildren, extra = '') => el('section', `surface-card p-4 sm:p-5 ${extra}`, children)
 
 // Until a board screen's data is read
 export const loading = () => el('p', 'p-4 text-dim', { attrs: { role: 'status' } }, 'Loading...')

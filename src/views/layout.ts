@@ -111,21 +111,28 @@ const moreAttrs = (ctrl: Ctrl) => ({ type: 'button', 'aria-haspopup': 'true', 'a
 // sideways.
 function header(ctrl: Ctrl, full: boolean): VNode | null {
   const nav = signedIn(ctrl)
-  return el('header', 'pt-safe border-b border-line', { class: { 'max-sm:hidden': full, 'short:hidden': full } }, [
+  return el('header', 'sticky top-0 z-20 pt-safe border-b border-line bg-bg/85 backdrop-blur-md', { class: { 'max-sm:hidden': full, 'short:hidden': full } }, [
     el('div', 'flex h-12 w-full items-center gap-6 px-4 sm:h-14 sm:px-6', [
-      el('a', 'flex h-11 items-center font-display text-xl font-bold tracking-tight', { attrs: { href: nav ? '#/train' : '#' } }, 'lidrill'),
+      el('a', 'flex h-11 items-center font-display text-[1.2rem] font-bold tracking-[-0.03em]', { attrs: { href: nav ? '#/train' : '#' } }, 'lidrill'),
       nav
         ? el(
             'nav',
-            'hidden items-center gap-5 md:flex',
+            'hidden items-center gap-1 md:flex',
             DESKTOP_NAV.map(item => {
               const active = item.active(ctrl.screen)
               return el(
                 'a',
-                'flex h-11 items-center text-sm font-medium transition-colors',
+                'flex h-8 items-center rounded-lg px-3 text-sm font-medium transition-colors duration-150',
                 {
                   attrs: { href: item.href, 'aria-current': active ? 'page' : false },
-                  class: { 'text-accent': active, 'text-dim': !active, 'hover:text-fg': !active },
+                  class: {
+                    'bg-surface': active,
+                    'text-accent': active,
+                    'shadow-[inset_0_0_0_1px_var(--color-line)]': active,
+                    'text-dim': !active,
+                    'hover:bg-hover': !active,
+                    'hover:text-fg': !active,
+                  },
                 },
                 item.label,
               )
@@ -143,10 +150,18 @@ function header(ctrl: Ctrl, full: boolean): VNode | null {
         nav
           ? el(
               'a',
-              'hidden size-9 items-center justify-center rounded-lg transition-colors hover:bg-hover active:bg-press md:inline-flex',
+              'hidden size-8 items-center justify-center rounded-lg transition-colors duration-150 md:inline-flex',
               {
                 attrs: { href: '#/settings', 'aria-label': 'Settings', title: 'Settings', 'aria-current': ctrl.screen === 'settings' ? 'page' : false },
-                class: { 'text-accent': ctrl.screen === 'settings', 'text-dim': ctrl.screen !== 'settings', 'hover:text-fg': ctrl.screen !== 'settings' },
+                class: {
+                  'bg-surface': ctrl.screen === 'settings',
+                  'text-accent': ctrl.screen === 'settings',
+                  'shadow-[inset_0_0_0_1px_var(--color-line)]': ctrl.screen === 'settings',
+                  'text-dim': ctrl.screen !== 'settings',
+                  'hover:bg-hover': ctrl.screen !== 'settings',
+                  'hover:text-fg': ctrl.screen !== 'settings',
+                  'active:bg-press': true,
+                },
               },
               [icon('settings', 19)],
             )

@@ -19,7 +19,7 @@ export function gamesView(ctrl: Ctrl): VNode {
       : !rows.length
         ? empty(ctrl.syncing ? 'Analyzing games...' : 'No analyzed games yet.')
         : el('div', 'space-y-2', [
-            rowList(shown!.map(row), 'overflow-hidden rounded-lg border border-line bg-surface'),
+            rowList(shown!.map(row), 'surface-card overflow-hidden'),
             left > 0
               ? el('div', 'grid', [button(`Show more (${left} remaining)`, () => ctrl.moreGames(), 'plain')])
               : null,

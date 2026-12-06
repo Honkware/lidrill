@@ -68,7 +68,7 @@ function streakLine(ctrl: Ctrl): VNode | null {
   if (!t) return null
   const { streak, weeks } = t
   const best = Math.max(streak.best, streak.current)
-  return el('div', 'flex items-center justify-between gap-4 rounded-lg border border-line bg-surface px-4 py-3', [
+  return el('div', 'surface-card flex items-center justify-between gap-4 px-4 py-3', [
     el('p', 'text-sm', [
       el('span', 'font-display text-2xl tracking-tight tabular-nums', String(streak.current)),
       ` ${streak.current === 1 ? 'blunder-free game' : 'blunder-free games'}`,
@@ -120,7 +120,7 @@ function rows(ctrl: Ctrl, n: Next): VNode | null {
     row('#/games', 'Games', ctrl.counts.games ? String(ctrl.counts.games) : ''),
   ].filter(r => r !== null)
   if (!items.length) return null
-  return rowList(items, 'overflow-hidden rounded-lg border border-line bg-surface')
+  return rowList(items, 'surface-card overflow-hidden')
 }
 
 // One quiet note after a band change: no accent border, expires after

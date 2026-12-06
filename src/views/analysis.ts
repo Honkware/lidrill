@@ -47,7 +47,7 @@ export function evalBar(ev?: Eval, flipped = false, fallback?: Eval): VNode {
       },
     },
     [
-      el('div', 'eval-bar-white', { style: { '--pct': `${pct.toFixed(1)}%` } }),
+      el('div', 'eval-bar-white', { style: { '--pct': (pct / 100).toFixed(4) } }),
       label ? el('span', `eval-bar-label ${whiteAdv ? 'white' : 'black'}`, label) : null,
     ],
   )

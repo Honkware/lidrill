@@ -25,9 +25,9 @@ const learnN = (ctrl: Ctrl, r: OpeningStat) => Math.min(r.left ?? 0, ctrl.openin
 const LIMIT_TIP = `${NEW_PER_DAY} new positions a day`
 const BUILD_TIP = 'Building repertoire tree'
 
-const bar = (share: number, building: boolean, tip: string, size = 'h-2 rounded') =>
+const bar = (share: number, building: boolean, tip: string, size = 'h-2 rounded-full') =>
   el('div', `${size} overflow-hidden bg-raised`, { attrs: { title: tip, role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(share * 100), 'aria-label': tip } }, [
-    el('div', 'h-full rounded transition-[width]', { class: { 'bg-accent': !building, 'bg-dim': building, 'animate-pulse': building }, style: { width: `${share * 100}%` } }),
+    el('div', 'h-full w-full origin-left rounded-full transition-transform duration-200', { class: { 'bg-accent': !building, 'bg-dim': building, 'animate-pulse': building }, style: { transform: `scaleX(${share})` } }),
   ])
 
 // #/openings: the next step, one row per chosen opening, and the chooser
@@ -42,7 +42,7 @@ function body(ctrl: Ctrl): (VNode | null)[] {
   if (!ctrl.profile?.openings?.length) return [el('p', 'text-sm text-dim', 'Choose an opening to learn.'), card(picker(ctrl), 'space-y-4')]
   return [
     nextStep(ctrl),
-    rows.length ? el('section', 'overflow-hidden rounded-lg border border-line bg-surface', [rowList(rows.map(r => openingRow(ctrl, r)))]) : null,
+    rows.length ? el('section', 'surface-card overflow-hidden', [rowList(rows.map(r => openingRow(ctrl, r)))]) : null,
     picking ? card(picker(ctrl), 'space-y-4') : null,
     el('div', 'grid sm:flex', [
       picking ? (rows.length ? button('Close', () => ctrl.toggleOpeningPicking(), 'quiet') : null) : button('Add opening', () => ctrl.toggleOpeningPicking(), 'plain'),

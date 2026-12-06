@@ -74,7 +74,7 @@ export function setupView(ctrl: Ctrl): VNode {
           label('From your games'),
           rowList(
             ctrl.playStarts.slice(0, 5).map(s => listRow(() => ctrl.startPlay(s), [el('span', 'min-w-0 truncate text-sm', `${startLabel(s)}, ${dateLabel(s.playedAt)}`)])),
-            'overflow-hidden rounded-lg border border-line bg-surface',
+            'surface-card overflow-hidden',
           ),
         ])
       : null,

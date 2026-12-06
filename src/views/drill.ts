@@ -35,7 +35,7 @@ function keysHelp(ctrl: Ctrl): VNode | null {
   if (!ctrl.keysOpen) return null
   return el(
     'dl',
-    'panel-reveal grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-lg border border-line bg-surface p-3.5 text-sm max-sm:hidden',
+    'panel-reveal surface-card grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 p-3.5 text-sm max-sm:hidden',
     KEY_HELP.flatMap(([key, does]) => [el('dt', 'font-mono text-xs text-dim', key), el('dd', '', does)]),
   )
 }
