@@ -126,7 +126,7 @@ function picker(ctrl: Ctrl): VNode[] {
                 attrs: { type: 'button', 'aria-pressed': String(on) },
                 class: {
                   'bg-accent': on,
-                  'text-bg': on,
+                  'text-accent-ink': on,
                   'border': !on,
                   'border-line': !on,
                   'bg-raised': !on,

@@ -94,7 +94,7 @@ function studyNote(ctrl: Ctrl, v: GameView): VNode | null {
     const moveNo = `${Math.ceil(d.ply / 2)}${d.ply % 2 ? '.' : '...'}`
     const played = v.sanBefore(d.ply, v.game.moves[d.ply - 1].uci)
     const expected = v.sanBefore(d.ply, d.expected)
-    return el('button', 'block w-full rounded-lg border border-line bg-surface p-3 text-left text-sm transition-colors hover:bg-hover', { attrs: { type: 'button' }, on: { click: () => v.go(d.ply - 1) } }, [
+    return el('button', 'surface-card block w-full p-3.5 text-left text-sm transition-colors duration-150 hover:bg-hover', { attrs: { type: 'button' }, on: { click: () => v.go(d.ply - 1) } }, [
       el('span', 'text-dim', `Study "${study.name}": `),
       `left by ${d.byPlayer ? 'you' : 'your opponent'} at ${moveNo}${played}; the study has ${expected}.`,
     ])
@@ -104,7 +104,7 @@ function studyNote(ctrl: Ctrl, v: GameView): VNode | null {
   const moveNo = `${Math.ceil(r.ply / 2)}${r.ply % 2 ? '.' : '...'}`
   const played = v.sanBefore(r.ply, r.played)
   const expected = v.sanBefore(r.ply, r.expected)
-  return el('button', 'block w-full rounded-lg border border-line bg-surface p-3 text-left text-sm transition-colors hover:bg-hover', { attrs: { type: 'button' }, on: { click: () => v.go(r.ply - 1) } }, [
+  return el('button', 'surface-card block w-full p-3.5 text-left text-sm transition-colors duration-150 hover:bg-hover', { attrs: { type: 'button' }, on: { click: () => v.go(r.ply - 1) } }, [
     el('span', 'text-dim', 'Repertoire: '),
     `you played ${played} at ${moveNo}; your repertoire has ${expected}.`,
   ])

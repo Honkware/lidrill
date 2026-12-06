@@ -11,7 +11,7 @@ export function todayView(ctrl: Ctrl): VNode {
   const d = ctrl.due
   const n = ctrl.nextUp
   if (!d || !n) return skeleton()
-  return el('div', 'mx-auto max-w-2xl space-y-3', [
+  return el('div', 'mx-auto max-w-2xl space-y-4', [
     bandNote(ctrl),
     nextCard(ctrl, n),
     dayBar(d),
@@ -29,14 +29,11 @@ function skeleton(): VNode {
 }
 
 function nextCard(ctrl: Ctrl, n: Next): VNode {
-  return card(
-    [
-      el('p', 'text-center font-display text-2xl tracking-tight', [n.label, n.count ? el('span', 'tabular-nums', ` ${n.count}`) : null]),
-      n.go === 'play' ? el('p', 'mt-1 text-center text-sm tabular-nums text-dim', `~${ctrl.maiaLevel}`) : null,
-      el('div', 'mt-4 grid', [button('Start', () => void ctrl.goNext())]),
-    ],
-    'p-4',
-  )
+  return card([
+    el('p', 'text-center font-display text-2xl font-semibold tracking-[-0.025em]', [n.label, n.count ? el('span', 'tabular-nums', ` ${n.count}`) : null]),
+    n.go === 'play' ? el('p', 'mt-1 text-center text-sm tabular-nums text-dim', `~${ctrl.maiaLevel}`) : null,
+    el('div', 'mt-4 grid', [button('Start', () => void ctrl.goNext())]),
+  ])
 }
 
 // One segment per part of the day with anything scheduled, as long as its

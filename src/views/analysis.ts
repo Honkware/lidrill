@@ -89,7 +89,7 @@ export function cevalBox(ceval: Ceval, onPlayLine: (ucis: string[]) => void, fen
           attrs: { type: 'button', title: 'Show threat (X)', 'aria-pressed': String(ceval.threat) },
           class: {
             'bg-accent': ceval.threat,
-            'text-bg': ceval.threat,
+            'text-accent-ink': ceval.threat,
             border: !ceval.threat,
             'border-line': !ceval.threat,
             'bg-raised': !ceval.threat,

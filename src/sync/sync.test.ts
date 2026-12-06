@@ -148,4 +148,22 @@ describe('incremental sync', () => {
     expect(requested.filter(u => !u.endsWith('/archives'))).toEqual([`${base}/2026/09`, `${base}/2026/08`, `${base}/2026/07`])
     expect(await db.games.count()).toBe(210)
   })
+
+  it('handles overlapping concurrent sync calls without ConstraintError', async () => {
+    const first = fromLichess(JSON.parse(lichessLines[0]), 'penguingim1')!
+    await db.games.put({ ...first, analyzedAt: 42 })
+    const fetchFn = (async () => {
+      await new Promise(r => setTimeout(r, 5))
+      return ndjson(lichessLines)
+    }) as typeof fetch
+
+    await Promise.all([
+      sync({ lichessUser: 'penguingim1', fetchFn }),
+      sync({ lichessUser: 'penguingim1', fetchFn }),
+      sync({ lichessUser: 'penguingim1', fetchFn }),
+    ])
+
+    expect(await db.games.count()).toBe(3)
+    expect((await db.games.get(first.id))!.analyzedAt).toBe(42)
+  })
 })

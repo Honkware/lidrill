@@ -71,7 +71,7 @@ export function practiceListView(ctrl: Ctrl): VNode {
                     ]),
                   ])
                 }),
-                'overflow-hidden rounded-lg border border-line bg-surface',
+                'surface-card overflow-hidden',
               ),
               left > 0
                 ? el('div', 'grid', [

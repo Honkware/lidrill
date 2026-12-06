@@ -113,8 +113,8 @@ function sessionRow(ctrl: Ctrl): VNode {
     )
   return el('div', 'flex items-center gap-1', [
     showNav ? step('prev', 'Previous puzzle', () => ctrl.sessionBack(), ctrl.review.canBack) : null,
-    el('div', 'min-w-0 flex-1 space-y-1.5', [
-      el('p', 'text-sm tabular-nums', `Puzzle ${at} of ${total}`),
+    el('div', 'min-w-0 flex-1 space-y-2', [
+      el('p', 'text-xs font-medium tabular-nums text-dim', `Puzzle ${at} of ${total}`),
       runBar(
         Array.from({ length: total }, (_, i) => markOf(done[i])),
         at - 1,
@@ -150,17 +150,17 @@ const secondLookBadge = () =>
   el('span', 'inline-flex shrink-0 items-center rounded-full border border-line bg-surface px-2 py-0.5 text-xs font-medium text-dim', 'Second look')
 
 const statusHeader = (tone: 'good' | 'bad' | 'plain', title: string, text?: string | VNode | null, extra?: VNode | null, note?: string | null, badge?: VNode | null) =>
-  el('div', 'p-3.5 sm:p-4', [
+  el('div', 'p-4', [
     el('div', 'flex items-start justify-between gap-3', [
       el('div', 'flex min-w-0 items-start gap-2.5', [
         statusDot(tone),
         el('div', 'min-w-0', [
           badge
             ? el('div', 'flex flex-wrap items-center gap-2', [
-                el('p', 'font-display text-lg leading-snug tracking-tight', { class: { 'text-accent': tone === 'good', 'text-bad': tone === 'bad' } }, title),
+                el('p', 'font-display text-base font-semibold leading-snug tracking-[-0.015em]', { class: { 'text-accent': tone === 'good', 'text-bad': tone === 'bad' } }, title),
                 badge,
               ])
-            : el('p', 'font-display text-lg leading-snug tracking-tight', { class: { 'text-accent': tone === 'good', 'text-bad': tone === 'bad' } }, title),
+            : el('p', 'font-display text-base font-semibold leading-snug tracking-[-0.015em]', { class: { 'text-accent': tone === 'good', 'text-bad': tone === 'bad' } }, title),
           text ? el('p', 'mt-0.5 text-sm text-dim', [text]) : null,
           note ? el('p', 'mt-1 text-xs text-dim', note) : null,
         ]),

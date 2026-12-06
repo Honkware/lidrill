@@ -61,8 +61,16 @@ const signIn = (ctrl: Ctrl): (VNode | null)[] => [
 ]
 
 export function welcomeView(ctrl: Ctrl): VNode {
-  return el('section', 'mx-auto max-w-md space-y-5 pt-6 sm:pt-12', [el('h1', 'font-display text-3xl tracking-tight', 'Puzzles from your own mistakes'), ...signIn(ctrl)])
+  return el('section', 'mx-auto max-w-md pt-10 sm:pt-20', [
+    card(
+      [
+        el('h1', 'font-display text-[1.75rem] font-semibold leading-tight tracking-[-0.03em]', 'Puzzles from your own mistakes'),
+        ...signIn(ctrl),
+      ],
+      'p-6 sm:p-7 space-y-5',
+    ),
+  ])
 }
 
 // The same sign-in beside the sample puzzles
-export const ownGamesCard = (ctrl: Ctrl): VNode => card([el('h2', 'font-display text-xl tracking-tight', 'Train on your own games'), ...signIn(ctrl)], 'space-y-3')
+export const ownGamesCard = (ctrl: Ctrl): VNode => card([el('h2', 'font-display text-lg font-semibold tracking-[-0.02em]', 'Train on your own games'), ...signIn(ctrl)], 'space-y-4')

@@ -28,24 +28,24 @@ export function setupView(ctrl: Ctrl): VNode {
       { attrs: { type: 'button', disabled: level === (by < 0 ? MIN_LEVEL : MAX_LEVEL) }, on: { click: () => ctrl.stepMaiaLevel(by) } },
       `${by < 0 ? '-' : '+'}${Math.abs(by)}`,
     )
-  return el('div', 'mx-auto max-w-xl space-y-4', [
-    el('h1', 'font-display text-2xl tracking-tight', 'Play'),
+  return el('div', 'mx-auto max-w-xl space-y-5', [
+    el('h1', 'font-display text-2xl font-semibold tracking-[-0.025em]', 'Play'),
     card([
       el('div', [
-        el('p', 'text-center font-display text-3xl tracking-tight tabular-nums', `~${level}`),
-        el('p', 'mt-1 text-center text-sm text-dim', `${time === 'unlimited' ? 'Unlimited' : time} · ${COLOUR[color]} · ${PACE[pace]}`),
-        el('div', 'mt-4 grid gap-2', [
+        el('p', 'text-center font-display text-4xl font-semibold tracking-[-0.035em] tabular-nums', `~${level}`),
+        el('p', 'mt-1.5 text-center text-sm text-dim', `${time === 'unlimited' ? 'Unlimited' : time} · ${COLOUR[color]} · ${PACE[pace]}`),
+        el('div', 'mt-5 grid gap-2', [
           saved ? button('Continue game', () => ctrl.go('maia')) : null,
           button('Play', () => ctrl.startPlay(false), saved ? 'plain' : 'primary'),
         ]),
         saved ? el('p', 'mt-2 text-center text-xs text-dim', savedText(saved)) : null,
       ]),
-      el('div', 'mt-5 border-t border-line pt-4', [
+      el('div', 'mt-6 border-t border-line pt-5 space-y-5', [
         label('Level'),
         levelLine(ctrl, ctrl.maiaSpeed),
         el('div', 'mt-3 flex items-center gap-3', [
           step(-50),
-          el('input', 'h-2 min-w-0 flex-1 cursor-pointer accent-accent', {
+          el('input', 'range-slider min-w-0 flex-1', {
             attrs: { type: 'range', min: MIN_LEVEL, max: MAX_LEVEL, step: 25, 'aria-label': 'Ponder level' },
             props: { value: String(level) },
             on: {
@@ -115,7 +115,7 @@ function savedText({ opts, moves }: SavedGame): string {
 
 // [value, text, a spoken name when the text is a symbol]
 function segments<T extends string>(name: string, opts: [T, string, string?][], current: T, pick: (v: T) => void, title?: string): VNode {
-  return el('div', 'mt-3 space-y-1', [el('p', 'text-xs text-dim', title ? { attrs: { title } } : {}, name), segmented(name, opts, current, pick)])
+  return el('div', 'space-y-2', [el('p', 'text-xs font-medium text-dim', title ? { attrs: { title } } : {}, name), segmented(name, opts, current, pick)])
 }
 
 export function playView(ctrl: Ctrl): VNode {

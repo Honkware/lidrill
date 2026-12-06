@@ -2,7 +2,7 @@ import { bookFor } from './analysis/book'
 import { Engine, workerEngine } from './analysis/engine'
 import { eachWithEngine, runQueue, type Progress } from './analysis/queue'
 import { shared } from './analysis/shared'
-import { db, type Game, type Profile } from './db'
+import { addMissing, db, type Game, type Profile } from './db'
 import { fetchAccount } from './lichess/api'
 import { failedPuzzles, fetchActivity, fetchDashboard, fetchThemePuzzles, snapshot, weakThemes } from './lichess/puzzles'
 import { journalFor, worst5Cutoff } from './metrics'
@@ -101,8 +101,7 @@ async function refreshLichess(token: string, now: Date): Promise<Partial<Profile
     const old = await db.profile.get('me')
     const since = old?.puzzleActivityAt ?? +now - NINETY_DAYS
     const activity = await fetchActivity(token, since + 1)
-    const known = new Set(await db.puzzles.where('id').anyOf(activity.map(a => `lichess:${a.puzzle.id}`)).primaryKeys())
-    await db.puzzles.bulkAdd(failedPuzzles(activity, now).filter(p => !known.has(p.id)))
+    await addMissing(db.puzzles, failedPuzzles(activity, now))
     // Solved on Lichess since: retire the ones not yet started here
     const solved = activity.filter(a => a.win).map(a => `lichess:${a.puzzle.id}`)
     await db.puzzles.where('id').anyOf(solved).filter(p => p.card.reps === 0 && inDeck(p)).delete()
@@ -124,8 +123,7 @@ async function topUpExternal(token: string, profile: Profile, now: Date): Promis
   for (const theme of themes.slice(0, 3)) {
     try {
       const puzzles = await fetchThemePuzzles(token, theme, 5)
-      const known = new Set(await db.puzzles.where('id').anyOf(puzzles.map(p => p.id)).primaryKeys())
-      await db.puzzles.bulkAdd(puzzles.filter(p => !known.has(p.id)))
+      await addMissing(db.puzzles, puzzles)
     } catch (e) {
       if (e instanceof SignInExpired) throw e
       console.warn(e)
@@ -144,9 +142,7 @@ export async function rebuildJournal(profile: Profile): Promise<void> {
 
 // New drill positions only: stored ones keep their streaks
 async function addPractice(games: Game[]): Promise<void> {
-  const found = games.flatMap(findPractice)
-  const known = new Set(await db.practice.where('id').anyOf(found.map(p => p.id)).primaryKeys())
-  await db.practice.bulkAdd(found.filter(p => !known.has(p.id)))
+  await addMissing(db.practice, games.flatMap(findPractice))
 }
 
 const genOptsFor = (profile: Profile) => ({ swingThresholdCp: profile.swingThresholdCp, marginCp: profile.marginCp, depth: 16, maxSolutionMoves: 3, band: profile.band, findable: maiaFindable() })

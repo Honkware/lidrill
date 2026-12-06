@@ -382,6 +382,19 @@ class LidrillDb extends Dexie {
 
 export const db = new LidrillDb()
 
+// Inserts only rows whose primary key is not yet stored, inside a single
+// readwrite transaction so concurrent sync passes or tabs cannot collide.
+export async function addMissing<T extends { id: string }>(table: EntityTable<T, 'id'>, rows: T[]): Promise<number> {
+  if (!rows.length) return 0
+  const unique = [...new Map(rows.map(r => [r.id, r])).values()]
+  return db.transaction('rw', table, async () => {
+    const existing = new Set<unknown>(await table.where('id').anyOf(unique.map(r => r.id)).primaryKeys())
+    const fresh = unique.filter(r => !existing.has(r.id))
+    if (fresh.length) await table.bulkAdd(fresh)
+    return fresh.length
+  })
+}
+
 // Queue every local write to a synced table so the server pass pushes just
 // the dirty rows. A failed push keeps its entries for
 // the next pass; deletions aren't queued (v1 has no tombstones - rows are

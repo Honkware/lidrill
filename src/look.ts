@@ -4,7 +4,7 @@ import type { Profile } from './db'
 // cburnett and merida are GPLv2+, mpchess GPLv3+, chessnut Apache 2.0
 // and Prettier is free to use (credits in public/pieces/README.md).
 export const PIECE_SETS = [
-  { key: 'cburnett', name: 'Lichess (cburnett)' },
+  { key: 'cburnett', name: 'Lichess' },
   { key: 'merida', name: 'Merida' },
   { key: 'mpchess', name: 'MPChess' },
   { key: 'chessnut', name: 'Chessnut' },
@@ -36,7 +36,7 @@ export function pieceCss(set: string): string {
 export function applyLook(profile?: Pick<Profile, 'theme' | 'pieces' | 'board'>) {
   const root = document.documentElement
   root.dataset.theme = profile?.theme ?? 'dark'
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', root.dataset.theme === 'light' ? '#fbf1c7' : '#1d2021')
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', root.dataset.theme === 'light' ? '#f8f8f6' : '#111214')
   root.dataset.board = profile?.board ?? DEFAULT_BOARD
   let style = document.getElementById('piece-set')
   if (!style) {

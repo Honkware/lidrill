@@ -46,7 +46,7 @@ export function view(ctrl: Ctrl): VNode {
   return el('div', 'min-h-dvh', { class: { 'pb-tabbar': tabs } }, [
     header(ctrl, full),
     // Board screens set their own width (.board-screen)
-    el('main', 'mx-auto w-full', { class: { 'max-w-5xl': !full, 'px-4': !full, 'pt-4': !full, 'sm:px-6': true, 'pb-8': !full } }, [ctrl.loaded ? screen(ctrl) : null]),
+    el('main', 'mx-auto w-full', { class: { 'max-w-5xl': !full, 'px-4': !full, 'pt-6': !full, 'sm:pt-8': !full, 'sm:px-6': true, 'pb-12': !full } }, [ctrl.loaded ? screen(ctrl) : null]),
     tabs ? tabBar(ctrl) : null,
     ctrl.moreOpen ? moreSheet(ctrl) : null,
     ctrl.notice ? notice(ctrl, tabs) : null,
@@ -112,8 +112,8 @@ const moreAttrs = (ctrl: Ctrl) => ({ type: 'button', 'aria-haspopup': 'true', 'a
 function header(ctrl: Ctrl, full: boolean): VNode | null {
   const nav = signedIn(ctrl)
   return el('header', 'sticky top-0 z-20 pt-safe border-b border-line bg-bg/85 backdrop-blur-md', { class: { 'max-sm:hidden': full, 'short:hidden': full } }, [
-    el('div', 'flex h-12 w-full items-center gap-6 px-4 sm:h-14 sm:px-6', [
-      el('a', 'flex h-11 items-center font-display text-[1.2rem] font-bold tracking-[-0.03em]', { attrs: { href: nav ? '#/train' : '#' } }, 'lidrill'),
+    el('div', 'mx-auto flex h-13 w-full max-w-6xl items-center gap-6 px-4 sm:h-14 sm:px-6', [
+      el('a', 'flex h-11 items-center font-display text-[1.125rem] font-semibold tracking-[-0.03em]', { attrs: { href: nav ? '#/train' : '#' } }, 'lidrill'),
       nav
         ? el(
             'nav',

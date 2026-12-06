@@ -11,18 +11,29 @@ import { chesscomField, syncCodeField } from './welcome'
 const choice = (selected: boolean, onClick: () => void, children: (VNode | string)[]) =>
   el(
     'button',
-    'flex min-h-11 flex-col items-center gap-1 rounded-lg border-2 p-2 text-xs transition-colors',
+    'flex min-h-11 flex-col items-center justify-center gap-1.5 rounded-xl border p-2.5 text-xs font-medium transition-colors duration-150',
     {
       attrs: { type: 'button', 'aria-pressed': selected },
-      class: { 'border-accent': selected, 'border-line': !selected, 'bg-raised': true, 'hover:bg-hover': !selected },
+      class: {
+        'border-accent': selected,
+        'bg-accent/10': selected,
+        'text-fg': selected,
+        'ring-1': selected,
+        'ring-accent/30': selected,
+        'border-line': !selected,
+        'bg-surface': !selected,
+        'hover:bg-hover': !selected,
+        'text-dim': !selected,
+        'hover:text-fg': !selected,
+      },
       on: { click: onClick },
     },
     children,
   )
 
 const section = (title: string, children: VNodeChildren, first = false) =>
-  el('section', first ? 'space-y-3' : 'space-y-3 border-t border-line pt-5', [
-    el('h2', 'text-sm font-medium text-dim', title),
+  el('section', first ? 'space-y-3.5' : 'space-y-3.5 border-t border-line pt-6', [
+    el('h2', 'text-sm font-semibold text-fg', title),
     ...(Array.isArray(children) ? children : [children]),
   ])
 
@@ -48,13 +59,13 @@ export function settingsView(ctrl: Ctrl): VNode {
   const pieces = p?.pieces ?? DEFAULT_PIECES
   const boardKey = p?.board ?? DEFAULT_BOARD
   const theme = p?.theme ?? 'dark'
-  return el('div', 'mx-auto max-w-xl space-y-6', [
-    el('h1', 'font-display text-2xl tracking-tight', 'Settings'),
+  return el('div', 'mx-auto max-w-xl space-y-7', [
+    el('h1', 'font-display text-2xl font-semibold tracking-[-0.025em]', 'Settings'),
     section(
       'Look',
       [
         segmented('Theme', [['dark', 'Dark'], ['light', 'Light']], theme, t => ctrl.setLook({ theme: t })),
-        el('p', 'text-sm text-dim', 'Pieces'),
+        el('p', 'text-xs font-medium text-dim', 'Pieces'),
         el(
           'div',
           'grid grid-cols-3 gap-2 sm:grid-cols-5',
@@ -68,7 +79,7 @@ export function settingsView(ctrl: Ctrl): VNode {
             ]),
           ),
         ),
-        el('p', 'text-sm text-dim', 'Board'),
+        el('p', 'text-xs font-medium text-dim', 'Board'),
         el(
           'div',
           'grid grid-cols-4 gap-2',
@@ -81,9 +92,9 @@ export function settingsView(ctrl: Ctrl): VNode {
       true,
     ),
     section('Preferences', [
-      el('p', 'text-sm text-dim', 'Sounds'),
+      el('p', 'text-xs font-medium text-dim', 'Sounds'),
       segmented('Sounds', [['on', 'On'], ['off', 'Off']], soundOn() ? 'on' : 'off', v => { setSound(v === 'on'); ctrl.redraw() }),
-      el('p', 'text-sm text-dim', 'Auto-continue after a solve'),
+      el('p', 'text-xs font-medium text-dim', 'Auto-continue after a solve'),
       segmented('Auto-continue after a solve', [['on', 'On'], ['off', 'Off']], ctrl.autoNext ? 'on' : 'off', v => { ctrl.setAutoNext(v === 'on'); ctrl.redraw() }),
     ]),
     ctrl.auth

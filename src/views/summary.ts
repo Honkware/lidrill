@@ -43,7 +43,7 @@ export function summary(ctrl: Ctrl, s: Summary): VNode {
             s.missed.map(m =>
               listRow(m.open, [el('span', 'min-w-0 flex-1 truncate text-sm', m.text), m.move ? el('span', 'text-sm font-medium', m.move) : null, el('span', 'text-dim', [icon('next', 16)])]),
             ),
-            'overflow-hidden rounded-lg border border-line bg-surface',
+            'surface-card overflow-hidden',
           ),
         ])
       : null,

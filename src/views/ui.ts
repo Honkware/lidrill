@@ -12,7 +12,7 @@ const SIZE = {
 }
 
 const KIND = {
-  primary: 'btn-primary bg-accent text-bg not-disabled:hover:brightness-105 not-disabled:active:brightness-95',
+  primary: 'btn-primary bg-accent text-accent-ink not-disabled:hover:brightness-105 not-disabled:active:brightness-95',
   plain: 'btn-plain border border-line-control bg-raised/90 text-fg not-disabled:hover:bg-raised not-disabled:hover:brightness-105 not-disabled:active:brightness-95',
   quiet: 'text-dim not-disabled:hover:bg-hover not-disabled:hover:text-fg not-disabled:active:bg-press',
 }
@@ -49,7 +49,7 @@ export function segmented<T extends string>(name: string, opts: [T, string, stri
         'h-11 rounded-lg text-xs font-medium tabular-nums transition-[background-color,color] duration-150 focus-visible:-outline-offset-2 focus-visible:outline-fg sm:h-9',
         {
           attrs: { type: 'button', 'aria-pressed': String(on), ...(spoken && { 'aria-label': spoken, title: spoken }) },
-          class: { 'bg-accent': on, 'text-bg': on, 'btn-primary': on, 'text-dim': !on, 'hover:bg-hover': !on, 'hover:text-fg': !on, 'active:bg-press': !on },
+          class: { 'bg-accent': on, 'text-accent-ink': on, 'btn-primary': on, 'text-dim': !on, 'hover:bg-hover': !on, 'hover:text-fg': !on, 'active:bg-press': !on },
           on: { click: () => pick(v) },
         },
         text,
@@ -84,10 +84,22 @@ export const dots = (marks: Mark[], current: number, name: string) =>
 export const runBar = (marks: Mark[], current: number, name: string) =>
   el(
     'div',
-    'flex gap-1',
+    'flex gap-1.5',
     { attrs: { role: 'img', 'aria-label': name } },
     marks.map((m, i) =>
-      el('span', 'h-1.5 min-w-0 flex-1 rounded-full', { class: { 'bg-accent': m === 'good', 'bg-warn': m === 'warn', 'bg-bad': m === 'bad', 'bg-raised': !m, 'ring-2': i === current, 'ring-fg': i === current } }),
+      el('span', 'h-1.5 min-w-0 flex-1 rounded-full transition-colors duration-150', {
+        class: {
+          'bg-accent': m === 'good',
+          'bg-warn': m === 'warn',
+          'bg-bad': m === 'bad',
+          'bg-fg/65': !m && i === current,
+          'bg-raised': !m && i !== current,
+          'ring-1': !!m && i === current,
+          'ring-fg': !!m && i === current,
+          'ring-offset-1': !!m && i === current,
+          'ring-offset-bg': !!m && i === current,
+        },
+      }),
     ),
   )
 
@@ -97,7 +109,7 @@ export const errorLine = (text: string | undefined, extra = '') => el('p', `text
 // A card that says there is nothing to show yet
 export const empty = (text: string) => card([el('p', 'text-dim', text)])
 
-export const label = (text: string) => el('p', 'text-xs font-medium uppercase tracking-wide text-dim', text)
+export const label = (text: string) => el('p', 'text-xs font-medium text-dim', text)
 
 export const pct = (x?: number) => (x === undefined ? '-' : `${Math.round(x * 100)}%`)
 
@@ -119,31 +131,30 @@ export function dateLabel(ms: number): string {
 
 // 24px line icons, drawn for lidrill
 const ICONS: Record<string, string> = {
-  train: 'M6 4v16M18 4v16M6 12h12M3 8v8M21 8v8',
-  openings: 'M12 7v13M12 7a3 3 0 00-3-3H4v13h5a3 3 0 013 3M12 7a3 3 0 013-3h5v13h-5a3 3 0 00-3 3',
-  more: 'M5 12h.01M12 12h.01M19 12h.01',
-  back: 'M15 5l-7 7 7 7',
+  train: 'M13 2L4 14h7l-1 8 9-12h-7l1-8z',
+  openings: 'M2 5.5A2.5 2.5 0 014.5 3H9a3 3 0 013 3v14a2 2 0 00-2-2H4.5A2.5 2.5 0 012 15.5v-10zM22 5.5A2.5 2.5 0 0019.5 3H15a3 3 0 00-3 3v14a2 2 0 012-2h5.5a2.5 2.5 0 002.5-2.5v-10z',
+  more: 'M5 12a1 1 0 102 0 1 1 0 10-2 0M11 12a1 1 0 102 0 1 1 0 10-2 0M17 12a1 1 0 102 0 1 1 0 10-2 0',
+  back: 'M15 18l-6-6 6-6',
   first: 'M17 6l-6 6 6 6M7 6v12',
   prev: 'M15 6l-6 6 6 6',
   next: 'M9 6l6 6-6 6',
   last: 'M7 6l6 6-6 6M17 6v12',
-  hint: 'M9 18h6M10 21h4M12 3a6 6 0 00-3.5 10.9c.6.4 1 1.1 1 1.8V16h5v-.3c0-.7.4-1.4 1-1.8A6 6 0 0012 3z',
-  external: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5',
-  check: 'M4 12l5 5L20 6',
+  hint: 'M9 18h6M10 21h4M12 2a7 7 0 00-4 12.7V16a1 1 0 001 1h6a1 1 0 001-1v-1.3A7 7 0 0012 2z',
+  external: 'M7 17L17 7M8 7h9v9',
+  check: 'M5 12.5l4.5 4.5L19 7.5',
   close: 'M6 6l12 12M18 6L6 18',
-  settings:
-    'M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33h.08a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v.08a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z',
-  target: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 2v4M12 18v4M2 12h4M18 12h4M12 12h.01',
-  help: 'M12 2a10 10 0 100 20 10 10 0 000-20zM9.1 9a3 3 0 015.8 1c0 2-3 2.5-3 4M12 17h.01',
+  settings: 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4',
+  target: 'M12 3a9 9 0 100 18 9 9 0 000-18zM12 8a4 4 0 100 8 4 4 0 000-8zM12 12h.01',
+  help: 'M12 22a10 10 0 100-20 10 10 0 000 20zM9.2 9.2a2.8 2.8 0 015.4 1c0 1.8-2.6 2.3-2.6 3.8M12 17.5h.01',
   trash: 'M3 6h18M8 6V4a1 1 0 011-1h6a1 1 0 011 1v2M6 6l1 14a1 1 0 001 1h8a1 1 0 001-1l1-14M10 11v6M14 11v6',
   restart: 'M3 12a9 9 0 103-6.7L3 8M3 3v5h5',
 }
 
-export const icon = (name: string, size = 22) =>
+export const icon = (name: string, size = 20) =>
   h(
     'svg',
     {
-      attrs: { viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.75, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
+      attrs: { viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.65, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
     },
     [h('path', { attrs: { d: ICONS[name] } })],
   )
@@ -158,7 +169,7 @@ export const board = (key: string, mount: (el: HTMLElement) => void): VNode =>
 const topBar = (title: string, onBack?: () => void, action?: VNode | null) =>
   el('div', 'flex items-center gap-2 px-2 py-2 sm:px-0', [
     onBack ? el('button', btnClass('quiet', 'icon'), { attrs: { 'aria-label': 'Back', type: 'button' }, on: { click: onBack } }, [icon('back')]) : null,
-    el('h1', 'min-w-0 flex-1 truncate font-display text-lg font-bold tracking-tight', { class: { 'pl-2': !onBack, 'wide:pl-0': !onBack } }, title),
+    el('h1', 'min-w-0 flex-1 truncate font-display text-lg font-semibold tracking-[-0.02em]', { class: { 'pl-2': !onBack, 'wide:pl-0': !onBack } }, title),
     action ?? null,
   ])
 
@@ -240,15 +251,17 @@ export const judgMark = { inaccuracy: '?!', mistake: '?', blunder: '??' } as con
 export const resultChip = (result: 'win' | 'loss' | 'draw') =>
   el(
     'span',
-    'grid size-8 shrink-0 place-items-center rounded-md text-sm font-bold',
+    'grid size-8 shrink-0 place-items-center rounded-lg text-xs font-semibold ring-1 ring-inset',
     {
       class: {
-        'bg-accent': result === 'win',
-        'text-bg': result !== 'draw',
-        'bg-bad': result === 'loss',
+        'bg-accent/10': result === 'win',
+        'text-accent': result === 'win',
+        'ring-accent/25': result === 'win',
+        'bg-bad/10': result === 'loss',
+        'text-bad': result === 'loss',
+        'ring-bad/25': result === 'loss',
         'bg-raised': result === 'draw',
-        'ring-1': result === 'draw',
-        'ring-inset': result === 'draw',
+        'text-dim': result === 'draw',
         'ring-line': result === 'draw',
       },
     },
