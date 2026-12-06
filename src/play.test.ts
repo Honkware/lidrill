@@ -12,7 +12,7 @@ function scripted(replies: string[]) {
   const fetchFn = (async (_url: string, init: RequestInit) => {
     asked.push((JSON.parse(String(init.body)) as { moves: string[] }).moves)
     const move = replies.shift()
-    return move ? new Response(JSON.stringify({ move })) : new Response(JSON.stringify({ error: 'Maia returned HTTP 502.' }), { status: 502 })
+    return move ? new Response(JSON.stringify({ move })) : new Response(JSON.stringify({ error: 'Ponder returned HTTP 502.' }), { status: 502 })
   }) as typeof fetch
   return { asked, fetchFn }
 }
@@ -37,7 +37,7 @@ describe('PlayRun', () => {
     expect(run.last).toBe('Nc6')
   })
 
-  it('lets Maia move first when the player is black', async () => {
+  it('lets Ponder move first when the player is black', async () => {
     const { asked, fetchFn } = scripted(['d2d4'])
     const run = new PlayRun({ ...opts, color: 'black' }, () => {}, () => {}, fetchFn)
     await expect.poll(() => run.state).toBe('your-move')
@@ -52,11 +52,11 @@ describe('PlayRun', () => {
     expect(ended).toBe(run)
     expect([run.state, run.result, run.ending]).toEqual(['over', 'win', 'Checkmate'])
     const game = run.toGame(1700000000000)
-    expect(game).toMatchObject({ id: 'maia:1700000000000', site: 'maia', result: 'win', color: 'white', rating: 1450, opponent: 'Maia', opponentRating: 1500 })
+    expect(game).toMatchObject({ id: 'maia:1700000000000', site: 'maia', result: 'win', color: 'white', rating: 1450, opponent: 'Ponder', opponentRating: 1500 })
     expect(game.pgn).toBe('1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0')
   })
 
-  it('stores castling as king takes rook whichever way Maia writes it', async () => {
+  it('stores castling as king takes rook whichever way Ponder writes it', async () => {
     const { fetchFn } = scripted(['e7e5', 'b8c6', 'f8c5', 'g8f6', 'e8g8'])
     const run = new PlayRun(opts, () => {}, () => {}, fetchFn)
     await play(run, ['e2e4', 'g1f3', 'f1c4', 'e1g1', 'd2d3'])
@@ -70,11 +70,11 @@ describe('PlayRun', () => {
     expect([run.result, run.ending]).toEqual(['draw', 'Draw'])
   })
 
-  it('keeps the game when Maia cannot be reached and carries on after a retry', async () => {
+  it('keeps the game when Ponder cannot be reached and carries on after a retry', async () => {
     const { asked, fetchFn } = scripted([])
     const run = new PlayRun(opts, () => {}, () => {}, fetchFn)
     await play(run, ['e2e4'])
-    expect([run.state, run.error]).toEqual(['failed', 'Maia returned HTTP 502.'])
+    expect([run.state, run.error]).toEqual(['failed', 'Ponder returned HTTP 502.'])
     await run.move('d2d4')
     expect(run.moves).toHaveLength(1)
     run.retry()
@@ -401,11 +401,11 @@ describe('PlayRun after a reload', () => {
 
 // Maia's moves and its answers to draw offers come from two lists, a number
 // in the second being an HTTP status
-describe('Maia resigning and draw offers', () => {
+describe('Ponder resigning and draw offers', () => {
   function server(moves: object[], draws: (boolean | number)[] = []) {
     const offers: unknown[] = []
     const fetchFn = (async (url: string, init: RequestInit) => {
-      if (url === '/api/maia/draw') {
+      if (url === '/api/ponder/draw') {
         offers.push(JSON.parse(String(init.body)))
         const d = draws.shift()
         return typeof d === 'number' ? new Response('Not found', { status: d }) : new Response(JSON.stringify({ accept: d }))
@@ -425,14 +425,14 @@ describe('Maia resigning and draw offers', () => {
 
   beforeEach(() => localStorage.clear())
 
-  it('wins when Maia resigns instead of moving', async () => {
+  it('wins when Ponder resigns instead of moving', async () => {
     const run = new PlayRun(opts, () => {}, () => {}, server([{ resign: true, move: null }]).fetchFn)
     await play(run, ['e2e4'])
-    expect([run.state, run.result, run.ending, run.moves.length]).toEqual(['over', 'win', 'Maia resigned', 1])
-    expect(run.toGame(1).termination).toBe('maia resigned')
+    expect([run.state, run.result, run.ending, run.moves.length]).toEqual(['over', 'win', 'Ponder resigned', 1])
+    expect(run.toGame(1).termination).toBe('ponder resigned')
   })
 
-  it('ends in a draw when Maia accepts an offer', async () => {
+  it('ends in a draw when Ponder accepts an offer', async () => {
     const { offers, fetchFn } = server([{ move: 'e7e5' }], [true])
     const run = new PlayRun(opts, () => {}, () => {}, fetchFn)
     await play(run, ['e2e4'])
@@ -458,14 +458,14 @@ describe('Maia resigning and draw offers', () => {
     expect([run.state, run.note, run.canOfferDraw]).toEqual(['your-move', 'Draw declined.', false])
   })
 
-  it('keeps the wait for the next offer over a reload, and the game still ends when Maia resigns', async () => {
+  it('keeps the wait for the next offer over a reload, and the game still ends when Ponder resigns', async () => {
     const run = new PlayRun(opts, () => {}, () => {}, server([{ move: 'e7e5' }], [false]).fetchFn)
     await play(run, ['e2e4'])
     await run.offerDraw()
     const after = reload(run, server([{ resign: true }]).fetchFn)
     expect(after.canOfferDraw).toBe(false)
     await play(after, ['d2d4'])
-    expect([after.result, after.ending, readGame()]).toEqual(['win', 'Maia resigned', undefined])
+    expect([after.result, after.ending, readGame()]).toEqual(['win', 'Ponder resigned', undefined])
   })
 
   it('ends a game carried on after a reload on an agreed draw and leaves nothing saved', async () => {

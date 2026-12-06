@@ -19,7 +19,7 @@ jobs:
       - run: bun run test
       - run: bun run gate:offline
 
-  # The site and the Worker go out once main passes. The Maia server is
+  # The site and the Worker go out once main passes. The backend server is
   # updated by hand (git pull and a restart): it runs on a separate VM
   # reached over SSH, and a restart interrupts the requests in flight for a
   # few seconds. It keeps no game state, so a game carries on when the

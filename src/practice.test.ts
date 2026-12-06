@@ -127,7 +127,7 @@ describe('PracticeRun', () => {
       { moves: ['e2e4', 'e7e5', 'g1f3'], level: 1500 },
       { moves: ['e2e4', 'e7e5', 'g1f3', 'g8f6', 'b1c3'], level: 1500 },
     ])
-    expect([run.last, run.lastBy, run.cp]).toEqual(['Bc5', 'Maia', 600])
+    expect([run.last, run.lastBy, run.cp]).toEqual(['Bc5', 'Ponder', 600])
   })
 
   it('takes the engine\'s reply when Maia cannot be reached', async () => {

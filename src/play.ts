@@ -118,13 +118,13 @@ export function rematch(o: PlayOptions, rating: number): PlayOptions {
 // After a declined offer the player makes this many moves before the next
 const DRAW_WAIT = 10
 
-// Maia's answer to a draw offer. A server without the route yet answers
+// Ponder's answer to a draw offer. A server without the route yet answers
 // 404, which counts as a no.
 export async function offerDraw(moves: string[], level: number, fetchFn: typeof fetch = fetch): Promise<boolean> {
-  const res = await fetchFn('/api/maia/draw', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ moves, level }) })
+  const res = await fetchFn('/api/ponder/draw', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ moves, level }) })
   if (res.status === 404) return false
   const body = (await res.json().catch(() => ({}))) as { accept?: boolean; error?: string }
-  if (!res.ok) throw new Error(body.error ?? `Maia returned HTTP ${res.status} for the draw offer.`)
+  if (!res.ok) throw new Error(body.error ?? `Ponder returned HTTP ${res.status} for the draw offer.`)
   return body.accept === true
 }
 
@@ -351,7 +351,7 @@ export class PlayRun {
   private push(uci: string): boolean {
     // Castling is stored king-takes-rook, as in imported games
     const move = normalizeMove(this.pos, parseUci(uci)!)
-    if (!this.pos.isLegal(move)) throw new Error(`Maia returned ${uci}, which is not a legal move here.`)
+    if (!this.pos.isLegal(move)) throw new Error(`Ponder returned ${uci}, which is not a legal move here.`)
     const capture = this.pos.board.get(move.to) !== undefined || move.to === this.pos.epSquare
     const mover = this.pos.turn
     const timed = this.since !== undefined
@@ -414,7 +414,7 @@ export class PlayRun {
       const wait = this.opts.pace === 'human' ? think * 1000 - (this.now() - asked) : 0
       if (wait > 0) await new Promise(r => setTimeout(r, wait))
       if (this.gone || this.state !== 'thinking' || this.flag()) return
-      if (resign) return this.end('win', 'Maia resigned')
+      if (resign) return this.end('win', 'Ponder resigned')
       const before = this.moves.length
       // fetchMove answers with a move or a resignation
       if (!this.push(uci!)) return
@@ -422,7 +422,7 @@ export class PlayRun {
       this.state = 'your-move'
     } catch (e) {
       if (this.state !== 'thinking') return
-      // Waiting for a retry isn't Maia thinking, so neither clock runs
+      // Waiting for a retry isn't Ponder thinking, so neither clock runs
       this.stop()
       this.state = 'failed'
       this.error = (e as Error).message
@@ -506,7 +506,7 @@ export class PlayRun {
       color: this.opts.color,
       result: this.result!,
       rating: this.opts.rating,
-      opponent: 'Maia',
+      opponent: 'Ponder',
       opponentRating: this.opts.level,
       // Never a Lichess speed name, which would count it toward the band
       speed: c ? `${c.base / 60}+${c.inc}` : 'untimed',

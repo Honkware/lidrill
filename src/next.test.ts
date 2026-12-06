@@ -27,7 +27,7 @@ describe('nextAction', () => {
     ])
   })
 
-  it('offers a game against Maia when nothing is due', () => {
-    expect(nextAction(none)).toEqual({ label: 'Play Maia', go: 'play' })
+  it('offers a game against Ponder when nothing is due', () => {
+    expect(nextAction(none)).toEqual({ label: 'Play Ponder', go: 'play' })
   })
 })

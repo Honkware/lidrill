@@ -152,7 +152,7 @@ export class SparRun {
       const r = await this.engine.search(makeFen(this.pos.toSetup()), 14)
       const cp = r.eval.mate !== undefined ? (r.eval.mate > 0 ? 10000 : -10000) : (r.eval.cp ?? 0)
       const mine = this.pos.turn === this.opening.color ? cp : -cp
-      this.evalText = r.eval.mate !== undefined ? `Mate in ${Math.abs(r.eval.mate)} for ${mine > 0 ? 'you' : 'Maia'}` : pawns(mine)
+      this.evalText = r.eval.mate !== undefined ? `Mate in ${Math.abs(r.eval.mate)} for ${mine > 0 ? 'you' : 'Ponder'}` : pawns(mine)
     }
     this.redraw()
   }

@@ -44,8 +44,16 @@ let policyLimitOk = true
 let evalsLimitOk = true
 let syncLimited: string[] = []
 
+let aiHandler: ((model: string, inputs: Record<string, unknown>) => Promise<unknown>) | undefined
+
 const env = {
   ASSETS: { fetch: async () => new Response('assets') },
+  AI: {
+    run: (model: string, inputs: Record<string, unknown>) => {
+      if (!aiHandler) throw new Error('unexpected AI.run call')
+      return aiHandler(model, inputs)
+    },
+  },
   OPENROUTER_API_KEY: 'test-key',
   POW_SECRET: SECRET,
   EXPLAIN_LIMIT: { limit: async () => ({ success: true }) },
@@ -74,7 +82,11 @@ async function prove(body: string, ip = '1.2.3.4'): Promise<string> {
   return `${c.nonce}.${c.exp}.${c.bits}.${c.sig}.${n}`
 }
 
-async function post(path: string, body: unknown, opts: { origin?: string; proof?: string | null; method?: string } = {}): Promise<Response> {
+async function post(
+  path: string,
+  body: unknown,
+  opts: { origin?: string; proof?: string | null; method?: string; env?: Record<string, unknown> } = {},
+): Promise<Response> {
   const text = typeof body === 'string' ? body : JSON.stringify(body)
   const headers: Record<string, string> = {
     'content-type': 'application/json',
@@ -82,15 +94,21 @@ async function post(path: string, body: unknown, opts: { origin?: string; proof?
     'cf-connecting-ip': '1.2.3.4',
   }
   if (opts.proof !== null) headers['x-lidrill-proof'] = opts.proof ?? (await prove(text))
-  return worker.fetch(new Request(`http://localhost${path}`, { method: opts.method ?? 'POST', headers, ...(opts.method && opts.method !== 'POST' ? {} : { body: text }) }), env as never, ctx)
+  return worker.fetch(
+    new Request(`http://localhost${path}`, { method: opts.method ?? 'POST', headers, ...(opts.method && opts.method !== 'POST' ? {} : { body: text }) }),
+    (opts.env ?? env) as never,
+    ctx,
+  )
 }
 
 beforeEach(() => {
   kv.clear()
   puts.length = 0
+  aiHandler = undefined
   packetLimitOk = true
   maiaLimitOk = true
   policyLimitOk = true
+  evalsLimitOk = true
   vi.stubGlobal('caches', { default: { match: async () => null, put: async () => {} } })
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -220,8 +238,7 @@ describe('POST /api/explain v2 (slim)', () => {
   })
 })
 
-// The model is OpenRouter over fetch, scripted here: each draft call takes
-// the next draft, and the claim check answers with one claim per sentence
+// Primary path uses Cloudflare Workers AI (`env.AI.run`); falls back to OpenRouter when AI is absent.
 describe('POST /api/explain with a model', () => {
   const good = () => [
     { slot: 'whatHappened', text: 'In the game, {ref:played} cost you {ref:swing}. This position has {ref:best}.', refs: ['played', 'swing', 'best'] },
@@ -231,35 +248,50 @@ describe('POST /api/explain with a model', () => {
   ]
   const invented = () => good().map(s => (s.slot === 'whatHappened' ? { ...s, text: 'Ke2 lost a rook.', refs: [] } : s))
   const unsupported = () => good().map(s => (s.slot === 'why' ? { ...s, text: `${s.text} The knight loves the center.` } : s))
-  const claimsFor = (slots: ReturnType<typeof good>) => ({
-    claims: slots.flatMap(s => s.text.split(/(?<=\.)\s+/).map(t => ({ slot: s.slot, text: t, refs: [...t.matchAll(/\{ref:([a-z0-9:-]+)\}|NO_THREAT/g)].map(m => m[1] ?? 'c-nothreat'), tense: 'past' }))),
-  })
   let passes: string[]
   const model = (drafts: ReturnType<typeof good>[]) => {
     passes = []
-    const last = drafts[drafts.length - 1]
-    vi.stubGlobal('fetch', async (url: string, init: { body: string }) => {
-      expect(url).toBe('https://openrouter.ai/api/v1/chat/completions')
-      const claims = (JSON.parse(init.body) as { response_format: { json_schema: { name: string } } }).response_format.json_schema.name === 'claims'
-      passes.push(claims ? 'claims' : 'slots')
-      const content = claims ? claimsFor(last) : { slots: drafts.shift() }
-      return new Response(JSON.stringify({ model: 'scripted', usage: { cost: 0.001 }, choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(content) } }] }))
-    })
+    aiHandler = async (slug: string, inputs: Record<string, unknown>) => {
+      passes.push(`${slug}:${(inputs.response_format as { type: string }).type}`)
+      return {
+        model: slug,
+        usage: { prompt_tokens: 1000, completion_tokens: 200 },
+        choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ slots: drafts.shift() }) } }],
+      }
+    }
   }
   const stored = () => puts.filter(x => x.key.startsWith('why/'))
   // The same position from a second browser: the evals differ by a few
   // centipawns, so the request body and its Cache API key differ too
   const again = () => forkReport({ best: forkReport().best.map(r => ({ ...r, lines: r.lines.map((l, i) => (i ? l : { ...l, eval: cp(l.eval.value + 3) })) })) })
 
-  it('a fresh explanation takes one model call and says so in its headers', async () => {
+  it('a fresh explanation uses Workers AI in one call and reports path headers', async () => {
     model([good()])
     const res = await post('/api/explain', forkReport())
     expect(res.headers.get('x-lidrill-path')).toBe('one-pass')
     expect(res.headers.get('x-lidrill-calls')).toBe('1')
-    expect(res.headers.get('x-lidrill-cost')).toBe('0.00100')
-    expect(await res.json()).toMatchObject({ source: 'model', calls: 1, cost: 0.001 })
-    expect(passes).toEqual(['slots'])
+    expect(res.headers.get('x-lidrill-cost')).toBe('0.00016')
+    expect(await res.json()).toMatchObject({ source: 'model', calls: 1, cost: 0.00016 })
+    expect(passes).toEqual(['@cf/google/gemma-4-26b-a4b-it:json_object'])
     expect(stored()).toEqual([{ key: expect.stringMatching(/^why\/p2\.6\/17\/[0-9a-f]{64}$/), ttl: 30 * 86400 }])
+  })
+
+  it('falls back to OpenRouter when env.AI is absent and floors cleanly when neither is configured', async () => {
+    let fetched = ''
+    vi.stubGlobal('fetch', async (url: string) => {
+      fetched = url
+      return new Response(
+        JSON.stringify({ model: 'openrouter-fallback', usage: { cost: 0.001 }, choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ slots: good() }) } }] }),
+      )
+    })
+    const orRes = await post('/api/explain', forkReport(), { env: { ...env, AI: undefined } })
+    expect(fetched).toBe('https://openrouter.ai/api/v1/chat/completions')
+    expect(await orRes.json()).toMatchObject({ source: 'model', calls: 1, cost: 0.001 })
+
+    const noModel = await post('/api/explain', forkReport({ band: 'advanced' }), {
+      env: { ...env, AI: undefined, OPENROUTER_API_KEY: undefined },
+    })
+    expect(await noModel.json()).toMatchObject({ source: 'floor', reason: 'no explanation model configured', calls: 0 })
   })
 
   it('a repeat for the same position, game move and best move makes no model call', async () => {
@@ -269,7 +301,7 @@ describe('POST /api/explain with a model', () => {
     expect(res.headers.get('x-lidrill-path')).toBe('cache')
     expect(res.headers.get('x-lidrill-calls')).toBe('0')
     expect(await res.json()).toMatchObject({ source: 'model', calls: 0, cost: 0, slots: first.slots })
-    expect(passes).toEqual(['slots'])
+    expect(passes).toHaveLength(1)
   })
 
   it('another solving move or another band is not a repeat', async () => {
@@ -288,16 +320,16 @@ describe('POST /api/explain with a model', () => {
     expect(res.headers.get('x-lidrill-path')).toBe('floor')
     expect(res.headers.get('x-lidrill-calls')).toBe('1')
     expect(await res.json()).toMatchObject({ source: 'floor', reason: expect.stringMatching(/draft failed/) })
-    expect(passes).toEqual(['slots'])
+    expect(passes).toHaveLength(1)
     expect(stored()).toEqual([])
   })
 
-  it('a draft with a claim no fact holds floors in one pass without calling the second model', async () => {
+  it('a draft with a claim no fact holds floors in one pass without calling a second model', async () => {
     model([unsupported()])
     const res = await post('/api/explain', forkReport())
     expect(res.headers.get('x-lidrill-path')).toBe('floor')
     expect(res.headers.get('x-lidrill-calls')).toBe('1')
-    expect(passes).toEqual(['slots'])
+    expect(passes).toHaveLength(1)
     const data = (await res.json()) as { source: string; slots: { slot: string; text: string }[] }
     expect(data.source).toBe('floor')
     expect(stored()).toEqual([])
@@ -447,7 +479,7 @@ describe('/api/sync/*', () => {
   })
 })
 
-describe('POST /api/maia/move', () => {
+describe('POST /api/ponder/move and /api/maia/move', () => {
   const game = { moves: ['e2e4'], level: 1500 }
   const backend = (status: number, body: unknown) => {
     const calls: { url: string; key: string | null; body: string }[] = []
@@ -458,46 +490,66 @@ describe('POST /api/maia/move', () => {
     return calls
   }
 
-  it('forwards the game to the backend with the shared key and returns the move', async () => {
+  it('forwards /api/ponder/move and /api/maia/move to /ponder/move with the shared key', async () => {
     const calls = backend(200, { move: 'e7e5' })
-    const res = await post('/api/maia/move', game, { proof: null })
+    const res = await post('/api/ponder/move', game, { proof: null })
     expect(await res.json()).toEqual({ move: 'e7e5' })
-    expect(calls).toEqual([{ url: 'https://backend.example/maia/move', key: 'backend-secret', body: JSON.stringify(game) }])
+    const alias = await post('/api/maia/move', game, { proof: null })
+    expect(await alias.json()).toEqual({ move: 'e7e5' })
+    expect(calls).toEqual([
+      { url: 'https://backend.example/ponder/move', key: 'backend-secret', body: JSON.stringify(game) },
+      { url: 'https://backend.example/ponder/move', key: 'backend-secret', body: JSON.stringify(game) },
+    ])
+  })
+
+  it('falls back to /maia/move if an older backend returns 404 for /ponder/move', async () => {
+    const urls: string[] = []
+    vi.stubGlobal('fetch', async (url: string) => {
+      urls.push(url)
+      if (url.endsWith('/ponder/move')) return new Response('{}', { status: 404 })
+      return new Response(JSON.stringify({ move: 'e7e5' }), { status: 200 })
+    })
+    const res = await post('/api/ponder/move', game, { proof: null })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ move: 'e7e5' })
+    expect(urls).toEqual(['https://backend.example/ponder/move', 'https://backend.example/maia/move'])
   })
 
   it('is only for lidrill pages and is rate limited per visitor', async () => {
     const calls = backend(200, { move: 'e7e5' })
-    expect((await post('/api/maia/move', game, { origin: 'https://evil.example', proof: null })).status).toBe(403)
-    expect((await post('/api/maia/move', game, { method: 'GET', proof: null })).status).toBe(405)
+    expect((await post('/api/ponder/move', game, { origin: 'https://evil.example', proof: null })).status).toBe(403)
+    expect((await post('/api/ponder/move', game, { method: 'GET', proof: null })).status).toBe(405)
     maiaLimitOk = false
-    expect((await post('/api/maia/move', game, { proof: null })).status).toBe(429)
+    expect((await post('/api/ponder/move', game, { proof: null })).status).toBe(429)
     expect(calls).toEqual([])
   })
 
   it('answers 502 when the backend is down and 400 for a game it refuses', async () => {
     backend(500, {})
-    expect((await post('/api/maia/move', game, { proof: null })).status).toBe(502)
-    backend(400, { detail: 'level 1550 was not measured' })
-    expect((await post('/api/maia/move', game, { proof: null })).status).toBe(400)
+    expect((await post('/api/ponder/move', game, { proof: null })).status).toBe(502)
+    backend(400, { detail: 'level out of range' })
+    const bad = await post('/api/ponder/move', game, { proof: null })
+    expect(bad.status).toBe(400)
+    expect(await bad.json()).toEqual({ error: "Ponder can't move from that position." })
   })
 
   it('answers 502 with the same message when the backend cannot be reached', async () => {
     vi.stubGlobal('fetch', async () => {
       throw new TypeError('fetch failed')
     })
-    const res = await post('/api/maia/move', game, { proof: null })
+    const res = await post('/api/ponder/move', game, { proof: null })
     expect(res.status).toBe(502)
-    expect(await res.json()).toEqual({ error: "Maia isn't available right now." })
+    expect(await res.json()).toEqual({ error: "Ponder isn't available right now." })
   })
 
   it('takes a page served from 127.0.0.1 as it does one from localhost', async () => {
     backend(200, { move: 'e7e5' })
-    expect((await post('/api/maia/move', game, { origin: 'http://127.0.0.1:5173', proof: null })).status).toBe(200)
-    expect((await post('/api/maia/move', game, { origin: 'http://127.0.0.1.evil.example:5173', proof: null })).status).toBe(403)
+    expect((await post('/api/ponder/move', game, { origin: 'http://127.0.0.1:5173', proof: null })).status).toBe(200)
+    expect((await post('/api/ponder/move', game, { origin: 'http://127.0.0.1.evil.example:5173', proof: null })).status).toBe(403)
   })
 })
 
-describe('POST /api/maia/policy', () => {
+describe('POST /api/ponder/policy and /api/maia/policy', () => {
   const position = { moves: ['e2e4'], level: 1500 }
 
   it('goes the way a move does, to the policy route, with a rate limit of its own', async () => {
@@ -506,14 +558,15 @@ describe('POST /api/maia/policy', () => {
       calls.push(url)
       return new Response(JSON.stringify({ moves: [{ uci: 'e7e5', p: 0.6 }] }))
     })
+    expect(await (await post('/api/ponder/policy', position, { proof: null })).json()).toEqual({ moves: [{ uci: 'e7e5', p: 0.6 }] })
     expect(await (await post('/api/maia/policy', position, { proof: null })).json()).toEqual({ moves: [{ uci: 'e7e5', p: 0.6 }] })
-    expect(calls).toEqual(['https://backend.example/maia/policy'])
-    expect((await post('/api/maia/policy', position, { origin: 'https://evil.example', proof: null })).status).toBe(403)
+    expect(calls).toEqual(['https://backend.example/ponder/policy', 'https://backend.example/ponder/policy'])
+    expect((await post('/api/ponder/policy', position, { origin: 'https://evil.example', proof: null })).status).toBe(403)
     maiaLimitOk = false
-    expect((await post('/api/maia/policy', position, { proof: null })).status).toBe(200)
+    expect((await post('/api/ponder/policy', position, { proof: null })).status).toBe(200)
     policyLimitOk = false
-    expect((await post('/api/maia/policy', position, { proof: null })).status).toBe(429)
-    expect(calls).toHaveLength(2)
+    expect((await post('/api/ponder/policy', position, { proof: null })).status).toBe(429)
+    expect(calls).toHaveLength(3)
   })
 })
 
@@ -581,7 +634,7 @@ describe('POST /api/evals', () => {
   })
 })
 
-describe('POST /api/maia/draw', () => {
+describe('POST /api/ponder/draw and /api/maia/draw', () => {
   const game = { moves: ['e2e4', 'e7e5'], level: 1500 }
   const backend = (status: number, body: unknown) => {
     const calls: { url: string; key: string | null; body: string }[] = []
@@ -592,26 +645,29 @@ describe('POST /api/maia/draw', () => {
     return calls
   }
 
-  it('forwards the offer to the backend with the shared key and returns the answer', async () => {
+  it('forwards the offer to /ponder/draw on both primary and alias paths', async () => {
     const calls = backend(200, { accept: false })
-    const res = await post('/api/maia/draw', game, { proof: null })
-    expect(await res.json()).toEqual({ accept: false })
-    expect(calls).toEqual([{ url: 'https://backend.example/maia/draw', key: 'backend-secret', body: JSON.stringify(game) }])
+    expect(await (await post('/api/ponder/draw', game, { proof: null })).json()).toEqual({ accept: false })
+    expect(await (await post('/api/maia/draw', game, { proof: null })).json()).toEqual({ accept: false })
+    expect(calls).toEqual([
+      { url: 'https://backend.example/ponder/draw', key: 'backend-secret', body: JSON.stringify(game) },
+      { url: 'https://backend.example/ponder/draw', key: 'backend-secret', body: JSON.stringify(game) },
+    ])
   })
 
   it('has the same guards and rate limit as a move', async () => {
     const calls = backend(200, { accept: true })
-    expect((await post('/api/maia/draw', game, { origin: 'https://evil.example', proof: null })).status).toBe(403)
-    expect((await post('/api/maia/draw', game, { method: 'GET', proof: null })).status).toBe(405)
+    expect((await post('/api/ponder/draw', game, { origin: 'https://evil.example', proof: null })).status).toBe(403)
+    expect((await post('/api/ponder/draw', game, { method: 'GET', proof: null })).status).toBe(405)
     maiaLimitOk = false
-    expect((await post('/api/maia/draw', game, { proof: null })).status).toBe(429)
+    expect((await post('/api/ponder/draw', game, { proof: null })).status).toBe(429)
     expect(calls).toEqual([])
   })
 
   it('answers 502 when the backend is down and 400 for a game it refuses', async () => {
     backend(500, {})
-    expect((await post('/api/maia/draw', game, { proof: null })).status).toBe(502)
+    expect((await post('/api/ponder/draw', game, { proof: null })).status).toBe(502)
     backend(400, { detail: 'game is over' })
-    expect((await post('/api/maia/draw', game, { proof: null })).status).toBe(400)
+    expect((await post('/api/ponder/draw', game, { proof: null })).status).toBe(400)
   })
 })

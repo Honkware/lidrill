@@ -8,6 +8,7 @@ User=ubuntu
 WorkingDirectory=/opt/lidrill/server/server
 EnvironmentFile=-/etc/lidrill/server.env
 Environment=DATA_DIR=/opt/lidrill/data
+Environment=STOCKFISH=/opt/lidrill/tools/stockfish-19
 ExecStart=/opt/lidrill/server/server/.venv/bin/uvicorn app:app --host 127.0.0.1 --port 8010
 Restart=always
 RestartSec=3

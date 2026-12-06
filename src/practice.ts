@@ -108,7 +108,7 @@ export class PracticeRun {
   moves = 0
   cp: number
   last?: string // SAN of the last reply
-  lastBy?: 'Maia' | 'Stockfish'
+  lastBy?: 'Ponder' | 'Stockfish'
   failNote?: string
   readonly practice: Practice
   private pos: Chess
@@ -116,7 +116,7 @@ export class PracticeRun {
   private engine: Engine
   private redraw: () => void
   private color: 'white' | 'black'
-  // Maia is sent the whole game from move 1, so this is the stored game up to
+  // Ponder is sent the whole game from move 1, so this is the stored game up to
   // the drill's ply and then every move of the drill. Without it (the game is
   // gone) Stockfish replies for the whole drill.
   private maia?: { level: number; moves: string[] }
@@ -133,8 +133,8 @@ export class PracticeRun {
     this.color = this.pos.turn
   }
 
-  get opponent(): 'Maia' | 'Stockfish' {
-    return this.maia ? 'Maia' : 'Stockfish'
+  get opponent(): 'Ponder' | 'Stockfish' {
+    return this.maia ? 'Ponder' : 'Stockfish'
   }
 
   get orientation() {
@@ -207,7 +207,7 @@ export class PracticeRun {
     }
     const replyMove = human ?? parseUci(reply.pv[0])!
     this.last = makeSan(this.pos, replyMove)
-    this.lastBy = human ? 'Maia' : 'Stockfish'
+    this.lastBy = human ? 'Ponder' : 'Stockfish'
     this.maia?.moves.push(makeUci(normalizeMove(this.pos, replyMove)))
     const took = this.pos.board.get(replyMove.to) !== undefined || replyMove.to === this.pos.epSquare
     this.pos.play(replyMove)

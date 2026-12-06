@@ -73,7 +73,7 @@ function openingRow(ctrl: Ctrl, r: OpeningStat): VNode {
   const arg = openingArg(r.opening)
   const n = learnN(ctrl, r)
   const building = r.coverage === undefined && !r.error
-  const tip = building ? BUILD_TIP : `Learned vs Maia ~${ctrl.openingLevel} (move ${DEPTH})`
+  const tip = building ? BUILD_TIP : `Learned vs Ponder ~${ctrl.openingLevel} (move ${DEPTH})`
   const share = building ? (r.walked ?? 0) : (r.coverage ?? 0)
   return el('li', 'px-4 py-3 sm:flex sm:items-center sm:gap-4 sm:px-5 sm:py-4', [
     el('div', 'min-w-0 flex-1 space-y-2', [
@@ -470,7 +470,7 @@ export function sparView(ctrl: Ctrl): VNode {
           names(r.opening.name, side(r.opening)),
           moves(r.state === 'your-move' ? lineAsk(r.line) : lineSan(r.line)),
           last ? (last.known ? result('good', 'Repertoire', last.san) : last.answer ? result('bad', 'Missed', last.answer) : result('warn', 'New position', last.san)) : null,
-          prompt(r.state === 'thinking' ? 'Maia to move' : 'Your move'),
+          prompt(r.state === 'thinking' ? 'Ponder to move' : 'Your move'),
         ]),
         el('div', 'px-3.5 py-2.5', [dots(sparMarks(r), r.steps.length, 'Your moves')]),
       ]),
@@ -549,7 +549,7 @@ function candidatesBox(e: OpeningExplorer): VNode {
   return el('div', 'px-3.5 py-2', [
     el('div', 'grid grid-cols-[1fr_3.5rem_3.5rem_auto] items-center gap-2 pb-1 text-[11px] font-medium uppercase tracking-wide text-dim', [
       el('span', 'Move'),
-      el('span', 'text-right', 'Maia'),
+      el('span', 'text-right', 'Ponder'),
       el('span', 'text-right', 'Masters'),
       el('span', 'w-10'),
     ]),

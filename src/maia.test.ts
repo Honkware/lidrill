@@ -60,7 +60,7 @@ describe('updateEstimate', () => {
     expect(settle(1300, 1600, () => 20, est => est < 1400).i).toBe(14)
   })
   it('stays within 100 of the range', () => {
-    expect(updateEstimate(2400, 2300, 1, 20)).toBe(2400)
+    expect(updateEstimate(2700, 2600, 1, 20)).toBe(2700)
     expect(updateEstimate(500, 600, 0, 20)).toBe(500)
   })
 })
@@ -199,6 +199,6 @@ describe('fetchMove', () => {
     const limited = (async () => new Response(JSON.stringify({ error: 'Too many moves at once. Try again in a minute.' }), { status: 429 })) as typeof fetch
     await expect(fetchMove([], 1500, undefined, limited)).rejects.toThrow('Too many moves')
     const down = (async () => new Response('<html>', { status: 404 })) as typeof fetch
-    await expect(fetchMove([], 1500, undefined, down)).rejects.toThrow('Maia returned HTTP 404')
+    await expect(fetchMove([], 1500, undefined, down)).rejects.toThrow('Ponder returned HTTP 404')
   })
 })

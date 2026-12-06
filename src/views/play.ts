@@ -46,7 +46,7 @@ export function setupView(ctrl: Ctrl): VNode {
         el('div', 'mt-3 flex items-center gap-3', [
           step(-50),
           el('input', 'h-2 min-w-0 flex-1 cursor-pointer accent-accent', {
-            attrs: { type: 'range', min: MIN_LEVEL, max: MAX_LEVEL, step: 25, 'aria-label': 'Maia level' },
+            attrs: { type: 'range', min: MIN_LEVEL, max: MAX_LEVEL, step: 25, 'aria-label': 'Ponder level' },
             props: { value: String(level) },
             on: {
               input: e => {
@@ -110,7 +110,7 @@ function levelLine(ctrl: Ctrl, speed: MaiaSpeed): VNode | null {
 
 function savedText({ opts, moves }: SavedGame): string {
   const c = opts.clock
-  return `${c ? `${c.base / 60}+${c.inc}` : 'Unlimited'} · Maia ~${opts.level} · move ${Math.floor(moves.length / 2) + 1}`
+  return `${c ? `${c.base / 60}+${c.inc}` : 'Unlimited'} · Ponder ~${opts.level} · move ${Math.floor(moves.length / 2) + 1}`
 }
 
 // [value, text, a spoken name when the text is a symbol]
@@ -126,9 +126,9 @@ export function playView(ctrl: Ctrl): VNode {
   const moves = run.moves.length ? moveTable(run.moves, run.viewPly, ply => run.go(ply), run.result && score(run.result, color)) : null
   const jumpBar = jumps(run.viewPly, 0, run.moves.length, ply => run.go(ply))
   return boardScreen({
-    title: 'Play Maia',
+    title: 'Play Ponder',
     back: () => ctrl.back('play'),
-    above: player(run, m, opposite(color), `Maia ~${level}`),
+    above: player(run, m, opposite(color), `Ponder ~${level}`),
     board: board(run.key, e => run.mount(e)),
     below: player(run, m, color, 'You'),
     controls: run.moves.length > 0 ? jumpBar : el('div', 'invisible', { attrs: { 'aria-hidden': 'true' } }, [jumpBar]),
@@ -142,7 +142,7 @@ export function playView(ctrl: Ctrl): VNode {
               start || run.last
                 ? el('div', 'space-y-2 px-3.5 py-3', [
                     start ? el('p', 'text-sm text-dim', `Move ${Math.floor(start.moves.length / 2) + 1}${start.opening ? ` · ${start.opening.split(':')[0]}` : ''}`) : null,
-                    run.last ? el('div', 'flex gap-6 text-sm', [fact('Maia played', run.last)]) : null,
+                    run.last ? el('div', 'flex gap-6 text-sm', [fact('Ponder played', run.last)]) : null,
                   ])
                 : null,
               moves,
@@ -199,7 +199,7 @@ function live(ctrl: Ctrl): VNode {
   return el('div', 'space-y-3', [
     run.state === 'failed'
       ? el('div', 'space-y-2', [errorLine(run.error), button('Try again', () => run.retry(), 'plain')])
-      : el('p', 'text-sm text-dim', run.state === 'thinking' ? 'Maia is thinking...' : run.offering ? 'Draw offered...' : run.note ? `${run.note} Your move.` : 'Your move.'),
+      : el('p', 'text-sm text-dim', run.state === 'thinking' ? 'Ponder is thinking...' : run.offering ? 'Draw offered...' : run.note ? `${run.note} Your move.` : 'Your move.'),
     el('div', 'flex flex-wrap gap-2', [
       run.live ? null : button('Back to the game', () => run.go(run.moves.length), 'plain'),
       ...(run.resigning
@@ -228,7 +228,7 @@ function over(ctrl: Ctrl): VNode {
     run.tooShort
       ? el('p', 'text-sm text-dim', 'Too short to save.')
       : game
-        ? el('p', 'text-sm', ['Estimate against Maia: ', el('span', 'font-medium tabular-nums', ratingChange(run.opts.rating, ctrl.maiaRatingAt(game.speed)))])
+        ? el('p', 'text-sm', ['Estimate against Ponder: ', el('span', 'font-medium tabular-nums', ratingChange(run.opts.rating, ctrl.maiaRatingAt(game.speed)))])
         : null,
     game ? playTimeLine(game) : null,
     !game ? null : ids ? analysis(game, run.opts.color, ids, ctrl) : el('p', 'text-sm text-dim', ctrl.syncing ? 'Analyzing the game...' : 'Not analyzed yet.'),
@@ -247,7 +247,7 @@ function analysis(game: Game, color: Color, ids: string[], ctrl: Ctrl): VNode {
       ? el('p', 'text-sm', [
           'Accuracy ',
           el('span', 'font-medium tabular-nums', `${Math.round(a[color])}%`),
-          ' vs Maia ',
+          ' vs Ponder ',
           el('span', 'font-medium tabular-nums', `${Math.round(a[opposite(color)])}%`),
         ])
       : null,

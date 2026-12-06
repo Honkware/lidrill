@@ -4,6 +4,7 @@ import { explainCacheKey, explainStoreKey } from '../src/server/explainCache'
 import { EXPLAIN_VERSION } from '../src/server/explainVersion'
 import { narrate, type Narration } from '../src/server/narrate'
 import { openRouter } from '../src/server/openrouter'
+import { workersAi, type WorkersAiBinding } from '../src/server/workersAi'
 import { reconcileWithLine } from '../src/server/consistency'
 import { BANDS, buildPacket, membershipOf, packetHash, packetProblems, stampTier, validPacket, validReport, type Packet } from '../src/server/packet'
 import { templateFloor } from '../src/server/floor'
@@ -26,7 +27,9 @@ interface KVNamespace {
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> }
-  OPENROUTER_API_KEY: string
+  AI?: WorkersAiBinding
+  AI_MODEL?: string
+  OPENROUTER_API_KEY?: string
   POW_SECRET: string
   EXPLAIN_LIMIT: RateLimit
   PACKET_LIMIT: RateLimit
@@ -167,9 +170,24 @@ async function narrateAndCache(pkt: Packet, solved: string | undefined, cacheKey
     return answered(stored, 'cache', 0, 0)
   }
 
+  const caller = env.AI ? workersAi(env.AI, env.AI_MODEL) : env.OPENROUTER_API_KEY ? openRouter(env.OPENROUTER_API_KEY, 12_000, undefined, true) : undefined
+  const floorOnly = (reason: string) => ({
+    slots: templateFloor(pkt, {
+      membership: solve.membership,
+      solvingRef: solve.membership === 'set' ? (pkt.alternatives.find(a => a.uci === solved)?.id ?? undefined) : undefined,
+    }),
+    source: 'floor' as const,
+    reason,
+    calls: 0,
+    cost: 0,
+    models: [] as string[],
+    path: 'floor' as const,
+  })
   const n = problems.length
-    ? { slots: templateFloor(pkt, { membership: solve.membership, solvingRef: solve.membership === 'set' ? (pkt.alternatives.find(a => a.uci === solved)?.id ?? undefined) : undefined }), source: 'floor' as const, reason: `packet self-check: ${problems[0]}`, calls: 0, cost: 0, models: [], path: 'floor' as const }
-    : await narrate(pkt, openRouter(env.OPENROUTER_API_KEY, 12_000, undefined, true), solve, { fast: true })
+    ? floorOnly(`packet self-check: ${problems[0]}`)
+    : caller
+      ? await narrate(pkt, caller, solve, { fast: true })
+      : floorOnly('no explanation model configured')
   const a: Answer = { slots: n.slots, packet: pkt, source: n.source, reason: n.reason, models: n.models, frame: solve.membership }
   keep(a)
   // A floor is not stored: the next ask may get a draft that passes
@@ -259,8 +277,8 @@ async function explain(request: Request, env: Env, ctx: { waitUntil(p: Promise<u
   return narrateAndCache(pkt, solved, cacheKey, ctx, env)
 }
 
-// --- Server tier: /api/sync/* and /api/maia/* are the two doors to the
-// loopback backend. For sync the client sends its Lichess token; we
+// --- Server tier: /api/sync/* and /api/ponder/* (/api/maia/*) are the two doors to
+// the loopback backend. For sync the client sends its Lichess token; we
 // validate it with Lichess (cached 15 min per token), and only the account
 // username goes into the backend URL - the token never reaches the VM.
 
@@ -285,8 +303,8 @@ async function accountFor(token: string, ctx: { waitUntil(p: Promise<unknown>): 
   return account
 }
 
-// Any /api/sync/<path> → BACKEND_URL/u/<username>/<path>. The shared secret
-// is VM-local (Worker secret → tunnel → loopback), never exposed to clients.
+// Any /api/sync/<path> -> BACKEND_URL/u/<username>/<path>. The shared secret
+// is VM-local (Worker secret -> tunnel -> loopback), never exposed to clients.
 async function syncProxy(request: Request, url: URL, env: Env, ctx: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
   const token = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '')
   if (!token) return json({ error: 'Sign in with Lichess or use a sync code to sync.' }, 401)
@@ -313,21 +331,26 @@ async function syncProxy(request: Request, url: URL, env: Env, ctx: { waitUntil(
   return new Response(res.body, { status: res.status, headers: { 'content-type': 'application/json' } })
 }
 
-// Maia-3's move or its answer to a draw offer for a game in progress, or
+// Ponder's move or its answer to a draw offer for a game in progress, or
 // its probability for every move in a position. The model runs on the
 // backend, on a CPU that costs nothing per call, so an Origin check and a
 // per-visitor rate limit are enough here and a move doesn't wait on a proof
 // of work.
-async function maia(request: Request, env: Env, route: 'move' | 'draw' | 'policy', refused: string, limit = env.MAIA_LIMIT): Promise<Response> {
+async function ponder(request: Request, env: Env, route: 'move' | 'draw' | 'policy', refused: string, limit = env.MAIA_LIMIT): Promise<Response> {
   if (request.method !== 'POST') return json({ error: 'POST only' }, 405)
   if (!ORIGINS.some(o => o.test(request.headers.get('origin') ?? ''))) return json({ error: 'Not from lidrill' }, 403)
   const ip = request.headers.get('cf-connecting-ip') ?? 'unknown'
   if (!(await limit.limit({ key: ip })).success) return json({ error: 'Too many moves at once. Try again in a minute.' }, 429)
   const body = await request.text()
   if (body.length > 10_000) return json({ error: 'Too large' }, 413)
-  const res = await fetch(`${env.BACKEND_URL}/maia/${route}`, { method: 'POST', headers: { 'x-lidrill-key': env.LIDRILL_KEY, 'content-type': 'application/json' }, body }).catch(() => undefined)
+  const headers = { 'x-lidrill-key': env.LIDRILL_KEY, 'content-type': 'application/json' }
+  let res = await fetch(`${env.BACKEND_URL}/ponder/${route}`, { method: 'POST', headers, body }).catch(() => undefined)
+  // Fallback to legacy /maia/* backend path during rolling VM deploys.
+  if (res?.status === 404) {
+    res = await fetch(`${env.BACKEND_URL}/maia/${route}`, { method: 'POST', headers, body }).catch(() => undefined)
+  }
   if (res?.status === 400) return json({ error: refused }, 400)
-  if (!res?.ok) return json({ error: "Maia isn't available right now." }, 502)
+  if (!res?.ok) return json({ error: "Ponder isn't available right now." }, 502)
   return json(await res.json())
 }
 
@@ -390,9 +413,12 @@ export default {
     if (url.pathname === '/api/challenge') return challenge(request, env)
     if (url.pathname === '/api/packet') return packet(request, env)
     if (url.pathname === '/api/explain') return explain(request, env, ctx)
-    if (url.pathname === '/api/maia/move') return maia(request, env, 'move', "Maia can't move from that position.")
-    if (url.pathname === '/api/maia/draw') return maia(request, env, 'draw', "Maia can't answer a draw offer in that position.")
-    if (url.pathname === '/api/maia/policy') return maia(request, env, 'policy', "Maia can't move from that position.", env.POLICY_LIMIT)
+    if (url.pathname === '/api/ponder/move' || url.pathname === '/api/maia/move')
+      return ponder(request, env, 'move', "Ponder can't move from that position.")
+    if (url.pathname === '/api/ponder/draw' || url.pathname === '/api/maia/draw')
+      return ponder(request, env, 'draw', "Ponder can't answer a draw offer in that position.")
+    if (url.pathname === '/api/ponder/policy' || url.pathname === '/api/maia/policy')
+      return ponder(request, env, 'policy', "Ponder can't move from that position.", env.POLICY_LIMIT)
     if (url.pathname === '/api/ping') return ping(request, env, ctx)
     if (url.pathname === '/api/flag') return flag(request, env)
     if (url.pathname === '/api/evals/get') return evals(request, env, 'get')

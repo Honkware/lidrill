@@ -12,6 +12,7 @@ Cloudflare Worker holds it, and direct access stays on 127.0.0.1.
 
 import hashlib
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -23,8 +24,10 @@ from typing import Any
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from pydantic import BaseModel
 
-import maia
 import openings
+import opponent
+
+log = logging.getLogger("lidrill.app")
 
 DATA_DIR = os.environ.get("DATA_DIR", "/opt/lidrill/data")
 LIDRILL_KEY = os.environ.get("LIDRILL_KEY", "")
@@ -43,18 +46,20 @@ UCI_RE = re.compile(r"^[a-h][1-8][a-h][1-8][qrbn]?$")
 KEY_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
-def warm_maia() -> None:
+def warm_opponent() -> None:
     try:
-        maia.model()
+        opponent.model()
     except ImportError:
-        pass  # a sync store without torch and maia3 installed still serves everything else
+        pass  # a sync store without ponder and onnxruntime installed still serves everything else
+    except OSError as e:
+        log.warning("Failed to warm Ponder model: %s", e)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    # Loading the weights takes a couple of seconds, which the first Maia
-    # move after a restart would otherwise wait for. Sync is not held up.
-    threading.Thread(target=warm_maia, daemon=True).start()
+    # Loading ONNX weights takes a moment, which the first Ponder move after
+    # a restart would otherwise wait for. Sync is not held up.
+    threading.Thread(target=warm_opponent, daemon=True).start()
     yield
 
 
@@ -129,26 +134,28 @@ def health(x_lidrill_key: str | None = Header(default=None)) -> dict[str, bool]:
 class MoveBody(BaseModel):
     moves: list[str]
     level: int
-    clock: dict[str, float] | None = None  # base, inc and Maia's time left, in seconds
+    clock: dict[str, float] | None = None  # base, inc, left, and optional oppLeft in seconds
 
 
+@app.post("/ponder/move")
 @app.post("/maia/move")
-def maia_move(body: MoveBody, x_lidrill_key: str | None = Header(default=None)) -> dict[str, str | float | bool]:
-    """Maia-3's reply to a game given as UCI moves from the start position and its think time, or
+def ponder_move(body: MoveBody, x_lidrill_key: str | None = Header(default=None)) -> dict[str, str | float | bool]:
+    """Ponder's reply to a game given as UCI moves from the start position and its think time, or
     {"resign": true}."""
     guard(x_lidrill_key)
     try:
-        return maia.move(maia.model(), body.moves, body.level, clock=body.clock)
+        return opponent.move(opponent.model(), body.moves, body.level, clock=body.clock)
     except ValueError as e:
         raise HTTPException(400, str(e))
 
 
+@app.post("/ponder/policy")
 @app.post("/maia/policy")
-def maia_policy(body: openings.PolicyBody, x_lidrill_key: str | None = Header(default=None)) -> dict[str, list]:
-    """Maia-3's probability for every legal move, most likely first, as /maia/move would sample them."""
+def ponder_policy(body: openings.PolicyBody, x_lidrill_key: str | None = Header(default=None)) -> dict[str, list]:
+    """Ponder's probability for every legal move, most likely first."""
     guard(x_lidrill_key)
     try:
-        return {"moves": openings.policy(maia.model(), body.moves, body.level)}
+        return {"moves": openings.policy(opponent.model(), body.moves, body.level)}
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -158,12 +165,13 @@ class DrawBody(BaseModel):
     level: int
 
 
+@app.post("/ponder/draw")
 @app.post("/maia/draw")
-def maia_draw(body: DrawBody, x_lidrill_key: str | None = Header(default=None)) -> dict[str, bool]:
-    """Whether Maia accepts a draw offered by the player to move."""
+def ponder_draw(body: DrawBody, x_lidrill_key: str | None = Header(default=None)) -> dict[str, bool]:
+    """Whether Ponder accepts a draw offered by the player to move."""
     guard(x_lidrill_key)
     try:
-        return maia.draw(maia.model(), body.moves, body.level)
+        return opponent.draw(opponent.model(), body.moves, body.level)
     except ValueError as e:
         raise HTTPException(400, str(e))
 

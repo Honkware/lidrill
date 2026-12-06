@@ -1,0 +1,2 @@
+# Pure-ONNX Ponder inference (no PyTorch needed).
+ponder[onnx] @ git+https://github.com/Honkware/ponder.git

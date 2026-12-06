@@ -24,7 +24,7 @@ export function drillView(ctrl: Ctrl): VNode {
     '?',
   )
   const top = {
-    title: maia ? 'From your Maia game' : "Today's puzzles",
+    title: maia ? 'From your Ponder game' : "Today's puzzles",
     back: () => (typeof maia === 'string' ? ctrl.go('game', maia) : maia ? ctrl.back('maia') : ctrl.go('train', 'day')),
     action,
   }
@@ -357,7 +357,7 @@ function tools(ctrl: Ctrl, d: Drill): VNode | null {
     el('button', btnClass('plain', 'sm'), { attrs: { type: 'button', title }, on: { click: onClick } }, name)
   const items = [
     d.state === 'view' && d.puzzle.played ? tool('See refutation', 'Play your game move and its refutation on the board', () => d.seeRefutation()) : null,
-    d.state === 'view' && d.game ? tool('Play vs Maia', 'Play on from this position against Maia', () => ctrl.sparFrom(d)) : null,
+    d.state === 'view' && d.game ? tool('Play vs Ponder', 'Play on from this position against Ponder', () => ctrl.sparFrom(d)) : null,
     ctrl.canRetry ? tool('Retry', 'Try this puzzle again (R)', () => ctrl.retry()) : null,
   ].filter(t => t !== null)
   if (!items.length) return null

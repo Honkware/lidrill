@@ -114,7 +114,7 @@ function rows(ctrl: Ctrl, n: Next): VNode | null {
   const d = ctrl.due
   const openingsValue = d?.reviews ? `${d.reviews} due` : d?.fresh ? `${d.fresh} new` : ''
   const items = [
-    n.go !== 'play' ? row('#/play', 'Play Maia', `~${ctrl.maiaLevel}`) : null,
+    n.go !== 'play' ? row('#/play', 'Play Ponder', `~${ctrl.maiaLevel}`) : null,
     n.go !== 'reviews' && n.go !== 'learn' ? row('#/openings', 'Openings', openingsValue) : null,
     n.go !== 'practice' ? row('#/practice', 'Practice', d?.practice ? `${d.practice} open` : '') : null,
     row('#/games', 'Games', ctrl.counts.games ? String(ctrl.counts.games) : ''),

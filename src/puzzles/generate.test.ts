@@ -146,10 +146,11 @@ describe('findability', () => {
     expect(p.solution).toEqual(['d3d4'])
     expect('maiaP' in p).toBe(false)
   })
-  it('asks 300 above the game rating, inside the range Maia plays', () => {
+  it('asks 300 above the game rating, inside the range Ponder plays', () => {
     expect(findLevel(800)).toBe(1100)
     expect(findLevel(200)).toBe(600)
-    expect(findLevel(2250)).toBe(2300)
+    expect(findLevel(2250)).toBe(2550)
+    expect(findLevel(2500)).toBe(2600)
   })
   it('sends the game up to the puzzle and sums the accepted moves', async () => {
     const asked: { moves: string[]; level: number }[] = []

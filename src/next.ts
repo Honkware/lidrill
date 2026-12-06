@@ -30,5 +30,5 @@ const ORDER: [Exclude<keyof Due, 'game'>, string][] = [
 export function nextAction(d: Due): Next {
   if (d.game) return { label: 'Continue game', go: 'game' }
   for (const [key, label] of ORDER) if (d[key] > 0) return { label, count: d[key], go: key === 'fresh' ? 'learn' : key }
-  return { label: 'Play Maia', go: 'play' }
+  return { label: 'Play Ponder', go: 'play' }
 }

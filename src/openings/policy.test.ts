@@ -38,7 +38,7 @@ describe('treeLevel', () => {
     await expect(fetchPolicy(['e2e4'], 1500, fetchFn, wait)).rejects.toThrow('Too many moves')
   })
 
-  it('rounds the estimate to 100 inside the levels Maia plays', () => {
-    expect([treeLevel(1449), treeLevel(1450), treeLevel(420), treeLevel(2600)]).toEqual([1400, 1500, 600, 2300])
+  it('rounds the estimate to 100 inside the levels Ponder plays', () => {
+    expect([treeLevel(1449), treeLevel(1450), treeLevel(420), treeLevel(2600), treeLevel(2900)]).toEqual([1400, 1500, 600, 2600, 2600])
   })
 })

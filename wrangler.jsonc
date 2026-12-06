@@ -11,15 +11,14 @@
     "run_worker_first": ["/api/*"]
   },
   // Per-visitor cap on explanations and on packet uploads (its own namespace,
-  // higher: uploads are sync-time background traffic); the OpenRouter key is
-  // a Worker secret
+  // higher: uploads are sync-time background traffic)
   "ratelimits": [
     { "name": "EXPLAIN_LIMIT", "namespace_id": "1001", "simple": { "limit": 8, "period": 60 } },
     { "name": "PACKET_LIMIT", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } },
     // A sync cycle is ~12 small requests per device; 240/min per account
     // covers several devices syncing at once
     { "name": "SYNC_LIMIT", "namespace_id": "1003", "simple": { "limit": 240, "period": 60 } },
-    // One request per Maia move; a fast game is well under one a second
+    // One request per Ponder move; a fast game is well under one a second
     { "name": "MAIA_LIMIT", "namespace_id": "1004", "simple": { "limit": 60, "period": 60 } },
     // Building an opening tree asks for one position after another; a first
     // tree to 8 moves can need a few hundred, so it gets its own budget
@@ -42,6 +41,9 @@
     // www.lidrill.org is a proxied DNS record that a zone redirect rule sends here
     { "pattern": "lidrill.org", "custom_domain": true }
   ],
+  "ai": {
+    "binding": "AI"
+  },
   "workers_dev": true,
   "observability": { "enabled": true }
 }

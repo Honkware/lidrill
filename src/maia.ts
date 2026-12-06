@@ -1,19 +1,16 @@
 import type { Estimate, Game, MaiaSpeed, Profile } from './db'
 import { povCp } from './puzzles/generate'
 
-// Games against Maia-3, a model that plays like a person of a given rating.
+// Games against Ponder, a model that plays like a person of a given rating.
 // The opponent's level follows the player: an Elo-style estimate of how the
-// player does against Maia is updated after every game, and the next
+// player does against Ponder is updated after every game, and the next
 // opponent is 50 above it. A player isn't equally strong at every time
 // control, so there is one estimate for each of blitz, rapid and untimed.
 
-// The range the server will play (MIN_LEVEL and MAX_LEVEL in
-// server/maia.py), as an approximate Lichess blitz rating. Maia-3's strength
-// was measured about every 100 points, each to within some 40 Elo. A level
-// in between mixes the two measured settings around it, so a step of 1 is a
-// real but very small change, well inside that margin.
+// The range the server plays (MIN_LEVEL and MAX_LEVEL in server/opponent.py),
+// as a Lichess blitz rating.
 export const MIN_LEVEL = 600
-export const MAX_LEVEL = 2300
+export const MAX_LEVEL = 2600
 
 // Playing 50 above the estimate is an expected score of about 43%: the
 // player loses a little more often than they win.
@@ -140,8 +137,8 @@ export async function fetchMove(
   clock: { base: number; inc: number; left: number } | undefined,
   fetchFn: typeof fetch = fetch,
 ): Promise<{ move?: string; think: number; resign?: boolean }> {
-  const res = await fetchFn('/api/maia/move', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ moves, level, clock }) })
+  const res = await fetchFn('/api/ponder/move', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ moves, level, clock }) })
   const body = (await res.json().catch(() => ({}))) as { move?: string; think?: number; resign?: boolean; error?: string }
-  if (!res.ok || !(body.move || body.resign)) throw new Error(body.error ?? `Maia returned HTTP ${res.status}${res.ok ? ' with no move' : ''}.`)
+  if (!res.ok || !(body.move || body.resign)) throw new Error(body.error ?? `Ponder returned HTTP ${res.status}${res.ok ? ' with no move' : ''}.`)
   return { move: body.move, think: body.think ?? 0, resign: body.resign }
 }

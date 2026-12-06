@@ -10,7 +10,7 @@ A puzzle is a position from one of your games where you had one good move and pl
 2. The second move does not also win. `ALSO_WINS_CP` is 500, the eval that `verdictOf` calls winning. A mate counts as its own answer only when the solution is long enough to play it out.
 3. The best move takes, checks, promotes, starts a pattern `motifs.ts` can name, attacks or saves a loose piece, or changes a feature `features.ts` can name. A quiet move with none of that has to beat the second by `QUIET_GAP_CP`, 300.
 4. It is not a plain recapture, and the engine at depth does not prefer the move you played.
-5. Maia-3, asked as a player 300 points above your rating in that game, gives the move at least `MAIA_MIN_P`, 0.01. The probability is stored on the puzzle as `maiaP`. When Maia cannot be reached the puzzle is made without it.
+5. Ponder, asked as a player 300 points above your rating in that game, gives the move at least `MAIA_MIN_P`, 0.01. The probability is stored on the puzzle as `maiaP`. When Ponder cannot be reached the puzzle is made without it.
 6. The solution fits the band's cap of 2, 3 or 5 plies.
 
 A game that is analysed again only adds puzzles it did not have, so a card's schedule is never reset.
@@ -28,10 +28,10 @@ A game that is analysed again only adds puzzles it did not have, so a card's sch
 | Packet | `src/server/packet.ts` | The Worker replays every line, detects patterns and builds the list of facts with their ids. `POST /api/packet` stores it for 30 days under a hash of the position, solution, band and versions. |
 | Ask | `worker/index.ts` | `POST /api/explain` carries a proof of work and either the packet's hash or the whole report. It is limited to 8 a minute per visitor. |
 | Caches | `worker/index.ts` | The Cache API answers a repeat of the same request for a day. The packet store answers a repeat of the same position, game move, best move, band, wrong try and solving move for 30 days, under `why/<prompt version>/<explanation version>/`. Neither costs a model call. |
-| Draft | `src/server/narrate.ts` | The first model writes three or four slots as JSON, with `{ref:id}` wherever a fact goes. It never sees the board. |
+| Draft | `src/server/narrate.ts` | Cloudflare Workers AI (`env.AI`, default `@cf/google/gemma-4-26b-a4b-it`, with OpenRouter fallback when `env.AI` is absent) writes three or four slots as JSON, with `{ref:id}` wherever a fact goes. It never sees the board. |
 | Validator | `src/server/slots.ts` | Rules reject notation outside a ref, an unknown id, an uncertified pattern, mate, "only move" or "stops", the wrong owner, and text over the band's reading budget. A rejected draft gets one repair call. |
 | Trace | `src/server/trace.ts` | If every word the model wrote is in a list of plain words or appears in a fact cited in the same sentence, the draft is served. |
-| Claim check | `src/server/narrate.ts` | Any other draft goes to a second model at temperature 0, which splits it into claims. Claims with no fact behind them are cut, and if more than 30% go the floor is used. |
+| Claim check | `src/server/narrate.ts` | Any other draft goes to the same Worker model binding (or OpenRouter fallback) at temperature 0, which splits it into claims. Claims with no fact behind them are cut, and if more than 30% go the floor is used. |
 | Floor | `src/server/floor.ts` | A fixed text built from the facts, used whenever the packet was not certified, a draft failed twice, or the budget of 5 calls and $0.05 ran out. |
 | Render | `src/server/render.ts` | The browser turns each id into a move, amount or library sentence from the packet and links moves to the board. |
 

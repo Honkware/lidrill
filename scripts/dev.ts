@@ -44,7 +44,7 @@ async function workerUp(): Promise<boolean> {
   return false
 }
 
-const OFF = 'Maia games, opening trees and sync are off'
+const OFF = 'Ponder games, opening trees and sync are off'
 
 async function backend(vars: Record<string, string>): Promise<string> {
   if (!vars.BACKEND_URL) return `BACKEND_URL is not in .dev.vars: ${OFF}`
@@ -73,5 +73,5 @@ if (!existsSync('.dev.vars')) {
   const key = vars.OPENROUTER_API_KEY
   console.log(`[dev] Worker: ${up ? `running at http://localhost:${WORKER_PORT}, reached through http://localhost:${VITE_PORT}/api` : 'did not start, see the wrangler output above'}`)
   console.log(`[dev] Python backend: ${await backend(vars)}`)
-  console.log(`[dev] OpenRouter key: ${key && key !== 'your-openrouter-key' ? 'set' : 'not set, explanations are off'}`)
+  console.log(`[dev] Explanations: Workers AI (env.AI)${key && key !== 'your-openrouter-key' ? ' + OpenRouter fallback' : ''}`)
 }
