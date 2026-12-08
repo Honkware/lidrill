@@ -3,7 +3,7 @@
 // come from the network first when it answers within two seconds, so a new
 // deploy shows up on the next load. The engine, pieces, boards and sounds are
 // cached on first use. Lichess and Chess.com calls are never cached here.
-const CACHE = 'lidrill-v3'
+const CACHE = 'lidrill-v4'
 const STATIC = /^\/(assets|engine|pieces|fonts|board|sound)\//
 
 self.addEventListener('install', e =>

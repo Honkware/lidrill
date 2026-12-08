@@ -32,7 +32,7 @@ browser B ─┘   /api/sync/*         └─ 127.0.0.1:8010  lidrill-server (Fa
   key, and forwards with the shared secret. The token never reaches the VM.
   A device with no Lichess account sends a sync key in its place
   (`src/sync/key.ts`), and its rows go under a hash of that key.
-- **Worker `/api/ponder/*`** (with `/api/maia/*` aliases): the same service also runs Ponder ONNX (`/ponder/move`, `/ponder/draw`, `/ponder/policy`, described in `server/README.md`). These need no sign-in; the Worker checks the Origin and a per-visitor rate limit.
+- **Worker `/api/ponder/*`** (with `/api/maia/*` aliases): the same service also runs Ponder ONNX (`/ponder/move`, `/ponder/draw`, `/ponder/policy`, `/ponder/priors`, described in `server/README.md`). These need no sign-in; the Worker checks the Origin and a per-visitor rate limit.
 - **Client sync** (`src/sync/server.ts`, triggered from `Ctrl`): on sign-in,
   after every game sync, every 5 minutes, and on `online`.
 
