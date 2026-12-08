@@ -11,7 +11,7 @@ import { openRouter } from './openrouter'
 // object { prompt, completion } in $/M tokens capping what the router may
 // pick. Pinned calls send none of it.
 
-const routed: LlmCall = { pass: 'smooth', model: 'openrouter/auto', temperature: 0.3, maxTokens: 900, system: 's', user: 'u', schema: { type: 'object' }, routing: { usdPerMTokIn: 0.75, usdPerMTokOut: 3.75 } }
+const routed: LlmCall = { pass: 'repair', model: 'openrouter/auto', temperature: 0.3, maxTokens: 900, system: 's', user: 'u', schema: { type: 'object' }, routing: { usdPerMTokIn: 0.75, usdPerMTokOut: 3.75 } }
 const pinned: LlmCall = { pass: 'draft', model: 'google/gemini-3.8-flash', temperature: 0.3, maxTokens: 900, system: 's', user: 'u', schema: { type: 'object' } }
 
 afterEach(() => vi.unstubAllGlobals())

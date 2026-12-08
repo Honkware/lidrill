@@ -9,4 +9,6 @@
 // escape-square refutations, and stored packets rebuild at builder/1.3.
 // 17 - prompt p2.6: the why slot of a miss says why the move failed, and a
 // draft traced word for word to its facts is served without the claim check.
-export const EXPLAIN_VERSION = 17
+// 18 - prompt p3.0: free-form coach summary validated mechanically against
+// packet moves, solve frame, and Ponder human move priors.
+export const EXPLAIN_VERSION = 18

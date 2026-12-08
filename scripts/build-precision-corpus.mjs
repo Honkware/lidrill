@@ -46,9 +46,11 @@ for (const [reportIndex, raw] of reports.entries()) {
     const built = buildPacket(report)
     if (!built.ok) continue
     const text = renderText(templateFloor(built.packet), built.packet)
-    for (const slot of SLOTS)
+    for (const slot of SLOTS) {
+      if (!text[slot]) continue
       for (const [sentenceIndex, sentence] of text[slot].split(/(?<=\.)\s+/).filter(Boolean).entries())
         claims.push({ id: `${idPrefix}-${slot}-${sentenceIndex}`, fen: raw.fen, band, slot, text: sentence })
+    }
   }
 }
 

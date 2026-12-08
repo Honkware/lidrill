@@ -2,7 +2,7 @@ import type { VNode } from 'snabbdom'
 import type { Ctrl } from '../ctrl'
 import { runProgress, type Drill, type Outcome } from '../drill'
 import { el } from '../el'
-import type { BoardLink, Segment } from '../server/render'
+import { plain, type BoardLink, type Segment } from '../server/render'
 import { KEY_HELP } from '../keys'
 import { cevalBox, evalBar, treeView, wheelBoard } from './analysis'
 import { board, boardScreen, btnClass, button, errorLine, icon, jumps, loading, runBar, type Mark } from './ui'
@@ -269,9 +269,8 @@ function linked(d: Drill, segments: Segment[]): (VNode | string)[] {
   )
 }
 
-// The slots: what happened and why read as one paragraph each; the
-// pattern and the habit to keep sit below, quieter. Some packets carry no
-// habit: then there is no nextTime row at all
+// The coaching summary reads as the primary paragraph, with an optional quiet
+// Ponder insight line, pattern pill (or legacy linked pattern), and habit below.
 function whyPart(d: Drill): VNode | null {
   const w = d.why
   if (!w || !d.showWhy) return null
@@ -281,14 +280,23 @@ function whyPart(d: Drill): VNode | null {
   }
   if (w.error && !w.slots) return errorLine(w.error, 'mt-3')
   const slot = (name: string) => w.slots?.find(s => s.slot === name)?.segments ?? []
+  const whatHappened = slot('whatHappened')
+  const why = slot('why')
+  const pattern = slot('pattern')
   const nextTime = slot('nextTime')
-  // A sample's own text is the one slot
-  const para = (name: string, classes = '') => (slot(name).length ? el('p', classes, linked(d, slot(name))) : null)
+  const hasPatternLinks = pattern.some(g => !!g.link)
+  const motif = w.motif ?? (!hasPatternLinks && pattern.length ? plain(pattern).trim() || undefined : undefined)
+  const patternNode = motif
+    ? el('div', [el('span', 'inline-flex items-center rounded-full border border-line bg-surface px-2 py-0.5 text-xs font-medium text-dim', motif)])
+    : pattern.length
+      ? el('p', 'text-xs text-dim', linked(d, pattern))
+      : null
   return el('div', 'panel-reveal mt-3 space-y-2 border-t border-line pt-3 text-sm', [
-    para('whatHappened'),
-    para('why'),
-    para('pattern', 'text-dim'),
-    ...(nextTime.length ? [el('p', 'text-dim', [el('span', 'font-medium', 'Next time: '), ...linked(d, nextTime)])] : []),
+    whatHappened.length ? el('p', 'text-sm leading-relaxed text-fg', linked(d, whatHappened)) : null,
+    why.length ? el('p', 'text-sm leading-relaxed text-fg', linked(d, why)) : null,
+    w.ponderLine?.length ? el('p', 'text-xs leading-relaxed tabular-nums text-dim', linked(d, w.ponderLine)) : null,
+    patternNode,
+    nextTime.length ? el('p', 'text-xs text-dim', [el('span', 'font-medium', 'Next time: '), ...linked(d, nextTime)]) : null,
     w.refining ? el('p', 'text-xs text-dim', 'Refining...') : null,
     // A sample's text is written by hand, so there is nothing to report
     d.canFlagWhy

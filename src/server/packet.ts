@@ -486,8 +486,8 @@ function stability(p: RunPair, flip: boolean) {
 
 export type BuildResult = { ok: true; packet: Packet } | { ok: false; error: string }
 
-export const PROMPT_VERSION = 'p2.6'
-export const RENDERER_VERSION = 'render/1.1'
+export const PROMPT_VERSION = 'p3.0'
+export const RENDERER_VERSION = 'render/2.0'
 
 export function buildPacket(report: EngineReport, promptVersion = PROMPT_VERSION): BuildResult {
   const v = validPosition(report.fen)

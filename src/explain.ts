@@ -2,13 +2,14 @@ import { Chess } from 'chessops/chess'
 import { makeFen, parseFen } from 'chessops/fen'
 import { parseUci } from 'chessops/util'
 import type { CertifiedRun, Engine } from './analysis/engine'
-import { db, type Band, type ExplanationRow, type Game, type Puzzle } from './db'
+import { db, type Band, type ExplanationRow, type Game, type Profile, type Puzzle } from './db'
 import { buildPacket, CERT, dedupeKey, membershipOf, nullMoveFen, packetHash, PROMPT_VERSION, REPORT_SCHEMA, solvingRefOf, type EngineReport, type Packet, type PuzzleKind } from './server/packet'
 import { EXPLAIN_VERSION } from './server/explainVersion'
 import { templateFloor } from './server/floor'
 import { gameState } from './server/gamestate'
 import { lineEvalCp, reconcileWithLine } from './server/consistency'
 import { canNarrate } from './server/narrate'
+import { clampPonderElo, type PonderPriors } from './server/ponderPriors'
 import type { Slot } from './server/render'
 import { sha256Hex, solve } from './server/sha256'
 
@@ -23,6 +24,7 @@ export { EXPLAIN_VERSION } from './server/explainVersion'
 
 export interface ExplainContext {
   band: Band
+  userElo?: number
   history?: string[] // earlier FENs of the game, for repetition counts
   lineCp?: number // the game's stored eval line at the puzzle position, player's point of view
   weeklyFocusHabit?: string
@@ -175,11 +177,17 @@ export async function uploadPacketFor(p: Puzzle, engines: Engine[]): Promise<boo
 
 const WEEK = 7 * 24 * 3600 * 1000
 
-// What the packet needs from the rest of the app: the band, the game's
-// earlier positions (repetitions), its opening, and the weekly focus as a
-// habit when the week's journal says hanging pieces are the leak
+const bestRatingFromProfile = (profile?: Profile): number | undefined =>
+  profile?.ratings?.rapid?.rating ?? profile?.ratings?.classical?.rating ?? profile?.ratings?.blitz?.rating
+
+// What the packet needs from the rest of the app: the band, the player's
+// rating for Ponder priors, the game's earlier positions (repetitions), its
+// opening, and the weekly focus as a habit when the week's journal says
+// hanging pieces are the leak
 export async function contextFor(p: Puzzle, game?: Game): Promise<ExplainContext> {
   const profile = await db.profile.get('me')
+  const band = profile?.band ?? 'beginner'
+  const userElo = clampPonderElo(game?.rating || bestRatingFromProfile(profile), band)
   const history: string[] = []
   if (game && p.ply > 1) {
     const pos = Chess.default()
@@ -195,22 +203,29 @@ export async function contextFor(p: Puzzle, game?: Game): Promise<ExplainContext
   // The game's own stored eval line at the puzzle position, so the
   // packet can be reconciled against what the review screen already shows
   const lineCp = game ? lineEvalCp(game, p.ply) : undefined
-  return { band: profile?.band ?? 'beginner', history, lineCp, weeklyFocusHabit, opening: game?.opening, eco: game?.eco }
+  return { band, userElo, history, lineCp, weeklyFocusHabit, opening: game?.opening, eco: game?.eco }
 }
 
 export const rowId = (puzzleId: string, tried?: string, solved?: string) => `${puzzleId}|${tried ?? ''}|${solved ?? ''}`
 
-export const isCurrent = (e: ExplanationRow | undefined, band: Band): e is ExplanationRow => !!e && e.version === EXPLAIN_VERSION && e.band === band && e.promptVersion === PROMPT_VERSION
+export const isCurrent = (e: ExplanationRow | undefined, band: Band, userElo?: number): e is ExplanationRow =>
+  !!e &&
+  e.version === EXPLAIN_VERSION &&
+  e.band === band &&
+  e.promptVersion === PROMPT_VERSION &&
+  (userElo === undefined || e.userElo === undefined || e.userElo === userElo)
 
 export interface ExplainResult {
   slots: Slot[]
   packet: Packet
   floor: boolean
+  ponder?: PonderPriors
 }
 
 interface ExplainResponse {
   slots?: Slot[]
   packet?: Packet
+  ponder?: PonderPriors
   source?: string
   version?: number
   models?: string[]
@@ -223,10 +238,17 @@ interface ExplainResponse {
 // legacy path is the safety net, not a parallel code path. `solved` is the
 // move that solved the puzzle: the Worker frames the explanation by it
 // And the cache key carries it.
-async function explainSlim(p: Puzzle, band: Band, tried: string | undefined, solved?: string): Promise<ExplainResponse | undefined> {
+async function explainSlim(p: Puzzle, band: Band, tried: string | undefined, solved?: string, userElo?: number): Promise<ExplainResponse | undefined> {
   try {
     const hash = await packetHash({ fen: p.fen, solution: p.solution, band })
-    const body = JSON.stringify({ v: 2, packetHash: hash, band, ...(tried ? { tried } : {}), ...(solved ? { solved } : {}) })
+    const body = JSON.stringify({
+      v: 2,
+      packetHash: hash,
+      band,
+      ...(userElo !== undefined ? { userElo } : {}),
+      ...(tried ? { tried } : {}),
+      ...(solved ? { solved } : {}),
+    })
     const res = await send('/api/explain', body)
     if (!res.ok) return undefined
     const data = (await res.json()) as ExplainResponse
@@ -247,7 +269,7 @@ export async function explain(
 ): Promise<ExplainResult> {
   const id = rowId(p.id, tried, solved)
   const saved = await db.explanations.get(id)
-  if (isCurrent(saved, ctx.band)) return { slots: saved.slots, packet: saved.packet, floor: saved.floor }
+  if (isCurrent(saved, ctx.band, ctx.userElo)) return { slots: saved.slots, packet: saved.packet, floor: saved.floor, ponder: saved.ponder }
   const recent = await recentHabits()
 
   // Slim first only when no local runs are cached and no tried move is set
@@ -255,7 +277,7 @@ export async function explain(
   const savedCert = await db.certs.get(p.id)
   const hasCert = savedCert?.version === CERT_RUN_VERSION
   if (tried === undefined && !hasCert) {
-    const slim = await explainSlim(p, ctx.band, tried, solved)
+    const slim = await explainSlim(p, ctx.band, tried, solved, ctx.userElo)
     if (slim) return storeRow(id, p, ctx, tried, slim)
   }
 
@@ -269,14 +291,14 @@ export async function explain(
     pkt.meta.packetHash = await packetHash({ fen: report.fen, solution: report.solution, band: report.band })
     const frame = { membership: membershipOf(solved, pkt), solvingRef: solvingRefOf(solved, pkt) }
     const floorSlots = templateFloor(pkt, frame)
-    floorResult = { slots: floorSlots, packet: pkt, floor: true }
+    floorResult = { slots: floorSlots, packet: pkt, floor: true, ponder: undefined }
     onFloor?.(floorResult)
     if (!canNarrate(pkt)) {
       return storeRow(id, p, ctx, tried, { slots: floorSlots, packet: pkt, source: 'floor', version: EXPLAIN_VERSION })
     }
   }
 
-  const body = JSON.stringify({ ...report, ...(solved ? { solved } : {}) })
+  const body = JSON.stringify({ ...report, ...(ctx.userElo !== undefined ? { userElo: ctx.userElo } : {}), ...(solved ? { solved } : {}) })
   try {
     const res = await send('/api/explain', body)
     const data = (await res.json().catch(() => ({}))) as ExplainResponse
@@ -306,9 +328,11 @@ async function storeRow(id: string, p: Puzzle, ctx: ExplainContext, tried: strin
     promptVersion: data.packet!.meta.promptVersion,
     version: data.version ?? EXPLAIN_VERSION,
     habitId: data.packet!.didactic.habitSlotId,
+    ponder: data.ponder,
+    userElo: data.ponder?.userElo ?? ctx.userElo,
     createdAt: Date.now(),
     packet: data.packet!,
   }
   await db.explanations.put(row)
-  return { slots: row.slots, packet: row.packet, floor: row.floor }
+  return { slots: row.slots, packet: row.packet, floor: row.floor, ponder: row.ponder }
 }

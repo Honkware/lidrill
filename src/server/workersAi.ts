@@ -60,7 +60,7 @@ export function workersAi(
             max_completion_tokens: c.maxTokens,
             chat_template_kwargs: { enable_thinking: false },
             // Gemma 4 can collapse into repeated tokens under grammar-constrained json_schema;
-            // SYSTEM_V2 states the JSON shape and validateSlots checks it strictly.
+            // SYSTEM_V3 states the JSON shape and validateCoachSummary checks it strictly.
             response_format: { type: 'json_object' },
           }
         : {

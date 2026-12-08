@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { escapeNetText, escapeSquares, fromFen } from './facts'
 import { templateFloor } from './floor'
-import { promptView } from './narrate'
+import { coachContext } from './narrate'
 import { buildPacket, packetProblems, type EngineReport, type EngineRun, type Packet } from './packet'
 import { renderText } from './render'
 import { words } from './readability'
 import { costWords, drillGameLine, journalHangParts, thresholdWords } from './surface'
-import { validateSlots } from './slots'
+import { validateCoachSummary } from './slots'
 
 // Fixtures (mateNet payload + single-rendering-surface
 // audit), pinned:
@@ -83,37 +83,27 @@ describe('mateNet - escape-square refutations in the packet', () => {
     expect(packetProblems(p)).toEqual([])
   })
 
-  it('the floor cites the net when it fits the band budget, drops it when it does not', () => {
+  it('the floor cites the mate net and passes validateCoachSummary within the 95-word cap at every band', () => {
     const net = (q: Packet) => q.certificates.find(c => c.id === 'c-mate-net')!.text
-    const total = (q: Packet) => words(Object.values(renderText(templateFloor(q), q)).join(' ')).length
-    // A lean mate packet: the clause fits club and up (94 of 110), but not
-    // Beginner (85 of 80) - the budget is the hard contract, so Beginner
-    // floors drop the supplementary clause
-    const lean = packetOf(backRankReport({ played: undefined }))
-    const budgets = { beginner: 80, club: 110, advanced: 150 } as const
-    for (const band of ['beginner', 'club', 'advanced'] as const) {
-      const q = { ...lean, context: { ...lean.context, band } }
-      const why = renderText(templateFloor(q), q).why
-      if (band === 'beginner') expect(why).not.toContain('The king cannot run')
-      else expect(why, band).toContain(net(q))
-      expect(total(q), band).toBeLessThanOrEqual(budgets[band])
-    }
-    // A heavy packet (game move + punishment post-mortem): any floor that
-    // would overflow drops the clause instead - at every band
-    const heavy = packetOf(backRankReport())
-    for (const band of ['beginner', 'club', 'advanced'] as const) {
-      const q = { ...heavy, context: { ...heavy.context, band } }
-      expect(total(q), band).toBeLessThanOrEqual(budgets[band])
-      const nonReadability = validateSlots({ slots: templateFloor(q) }, q).violations.filter(v => !/^readability/.test(v))
-      expect(nonReadability, band).toEqual([])
+    const total = (q: Packet) => words(renderText(templateFloor(q), q).why).length
+    for (const base of [backRankReport({ played: undefined }), backRankReport()]) {
+      const pkt = packetOf(base)
+      for (const band of ['beginner', 'club', 'advanced'] as const) {
+        const q = { ...pkt, context: { ...pkt.context, band } }
+        const floor = templateFloor(q)
+        const why = renderText(floor, q).why
+        expect(why, band).toContain(net(q))
+        expect(total(q), band).toBeLessThanOrEqual(95)
+        expect(validateCoachSummary({ summary: why }, q)).toMatchObject({ ok: true, violations: [] })
+      }
     }
   })
 
-  it('the narrator sees the net as a concrete fact it can cite', () => {
+  it('the narrator context includes the mate net as a certified fact', () => {
     const p = packetOf(backRankReport())
-    const fact = promptView(p).facts.find(f => f.id === 'c-mate-net')
-    expect(fact?.means).toContain('The king cannot run')
-    expect(fact?.means).toContain('covered by the queen on d8')
+    const net = coachContext(p).motifs.find(m => m.id === 'c-mate-net')
+    expect(net?.text).toContain('The king cannot run')
+    expect(net?.text).toContain('covered by the queen on d8')
   })
 
   it('a mating line that leaves a flight square never certifies (fail closed)', () => {

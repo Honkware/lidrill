@@ -1,12 +1,16 @@
 import { readFileSync } from 'node:fs'
+import { attributesModule, classModule, eventListenersModule, init as initPatch, styleModule, type VNode } from 'snabbdom'
 import { createEmptyCard } from 'ts-fsrs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { db, type Puzzle } from './db'
 import { Drill, runProgress, SessionReview, type Outcome } from './drill'
-import { CERT_RUN_VERSION } from './explain'
+import { CERT_RUN_VERSION, EXPLAIN_VERSION } from './explain'
 import { whileExplaining } from './pipeline'
 import { ORANGE } from './puzzles/whyShapes'
-import type { EngineReport } from './server/packet'
+import { buildPacket, validReport, type EngineReport } from './server/packet'
+import { formatPonderLine, type PonderPriors } from './server/ponderPriors'
+import { plain } from './server/render'
+import { puzzleSide } from './views/drill'
 
 // Legal's mate: 6. Bxf7+ Ke7 7. Nd5#
 const legal: Puzzle = {
@@ -29,6 +33,8 @@ beforeEach(async () => {
   outcomes = []
   await db.reviews.clear()
   await db.certs.clear()
+  await db.explanations.clear()
+  await db.profile.clear()
   await db.puzzles.put(legal)
   // Only the drill's own timers; IndexedDB (fake-indexeddb) keeps real ones
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -707,5 +713,119 @@ describe('timed hint, fast Easy rating, and secondLook', () => {
     await vi.waitFor(() => expect(outcomes).toEqual(['clean']))
     expect(d.nextCard).toBeUndefined()
     expect(await db.reviews.count()).toBe(0)
+  })
+})
+
+describe('Why? ponder line, motif pill, and view rendering', () => {
+  const report = (JSON.parse(readFileSync('src/server/fixtures/gate-reports.json', 'utf8')) as EngineReport[]).find(r => r.fen.startsWith('r4rk1/pp4pp/1np2p1n/q1bpp2b'))!
+  const queen: Puzzle = { ...legal, id: 'p:queen-ponder', fen: report.fen, played: report.played!.uci, solution: report.solution, solutionLen: 1 }
+  const patch = initPatch([classModule, attributesModule, styleModule, eventListenersModule])
+
+  function renderDom(vnode: VNode): HTMLElement {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    return patch(host, vnode).elm as HTMLElement
+  }
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('extracts plain motif, formats and links ponderLine, includes it in flagWhy, and renders pill + ponder line', async () => {
+    await db.certs.put({
+      puzzleId: queen.id,
+      version: CERT_RUN_VERSION,
+      runs: { best: report.best, threat: report.threat ?? [], played: report.played!.runs },
+      createdAt: 0,
+    })
+    const built = buildPacket(validReport(JSON.parse(JSON.stringify(report)))!)
+    if (!built.ok) throw new Error(built.error)
+    const packet = built.packet
+    const ponder: PonderPriors = {
+      userElo: 1350,
+      masterElo: 2000,
+      bestP: 0.14,
+      bestMasterP: 0.78,
+      playedP: 0.42,
+      topHuman: { uci: report.played!.uci, san: 'Rae8', p: 0.42 },
+    }
+    const expectedPonder = formatPonderLine(ponder, packet, { membership: 'miss' })
+    expect(expectedPonder).toBeTruthy()
+
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url === '/api/challenge') return new Response(JSON.stringify({ nonce: 'abc', exp: Date.now() + 60000, bits: 4, sig: 's' }))
+      return new Response(
+        JSON.stringify({
+          slots: [
+            { slot: 'why', text: 'Playing {ref:best} wins the queen.', refs: ['best'] },
+            { slot: 'pattern', text: 'Hanging piece', refs: [] },
+            { slot: 'nextTime', text: '{ref:habit:blunder-check}', refs: ['habit:blunder-check'] },
+          ],
+          packet,
+          ponder,
+          source: 'model',
+          version: EXPLAIN_VERSION,
+        }),
+      )
+    })
+
+    const d = new Drill(queen, () => {}, { record: false, certEngines: [] })
+    await flush()
+    d.viewSolution()
+    await flush()
+    d.toggleWhy()
+    await vi.waitFor(() => expect(d.why?.slots).toBeDefined())
+    await vi.waitFor(() => expect(d.why?.refining).toBeFalsy())
+
+    expect(d.why?.motif).toBe('Hanging piece')
+    expect(d.why?.ponderLine).toBeDefined()
+    expect(plain(d.why!.ponderLine!)).toBe(expectedPonder)
+
+    const flagged: { text?: string }[] = []
+    d.flagWhy((async (_: string, init?: RequestInit) => {
+      flagged.push(JSON.parse(String(init?.body)) as { text?: string })
+      return new Response('{}')
+    }) as unknown as typeof fetch)
+    expect(flagged).toHaveLength(1)
+    expect(flagged[0].text).toContain('Playing Qxd2+ wins the queen.')
+    expect(flagged[0].text).toContain(expectedPonder!)
+
+    const dom = renderDom(puzzleSide(d, []))
+    try {
+      const summary = dom.querySelector('p.text-sm.leading-relaxed.text-fg')
+      expect(summary?.textContent).toBe('Playing Qxd2+ wins the queen.')
+      const ponderEl = dom.querySelector('p.text-xs.leading-relaxed.tabular-nums.text-dim')
+      expect(ponderEl?.textContent).toBe(expectedPonder)
+      const pill = dom.querySelector('span.inline-flex.items-center.rounded-full')
+      expect(pill?.textContent).toBe('Hanging piece')
+      expect(dom.textContent).toContain('Next time: ')
+    } finally {
+      dom.remove()
+    }
+  })
+
+  it('keeps legacy whatHappened and linked pattern slot rendering compatible', async () => {
+    const d = new Drill(legal, () => {}, { record: false })
+    await flush()
+    d.viewSolution()
+    await flush()
+    d.showWhy = true
+    d.why = {
+      slots: [
+        { slot: 'whatHappened', segments: [{ text: 'In the game, ' }, { text: 'Kxd1', link: { from: 'e1', to: 'd1' }, frame: 'game' }, { text: ' lost.' }] },
+        { slot: 'why', segments: [{ text: 'Best was ' }, { text: 'Bxf7+', link: { from: 'c4', to: 'f7' } }, { text: '.' }] },
+        { slot: 'pattern', segments: [{ text: 'Your idea: ' }, { text: 'fork', link: { to: 'f7' } }] },
+      ],
+      floor: true,
+    }
+    const dom = renderDom(puzzleSide(d, []))
+    try {
+      const summaryParas = [...dom.querySelectorAll('p.text-sm.leading-relaxed.text-fg')].map(n => n.textContent)
+      expect(summaryParas).toEqual(['In the game, Kxd1 lost.', 'Best was Bxf7+.'])
+      const linkedPattern = dom.querySelector('p.text-xs.text-dim')
+      expect(linkedPattern?.textContent).toBe('Your idea: fork')
+      expect(linkedPattern?.querySelector('span[role="button"]')?.textContent).toBe('fork')
+      expect(dom.querySelector('span.inline-flex.items-center.rounded-full.font-medium')?.textContent).not.toBe('Your idea: fork')
+    } finally {
+      dom.remove()
+    }
   })
 })

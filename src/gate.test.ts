@@ -24,7 +24,7 @@ import { narrate } from './server/narrate'
 import { openRouter } from './server/openrouter'
 import { buildPacket, packetHash, packetProblems, type EngineReport } from './server/packet'
 import { renderText } from './server/render'
-import { validateSlots } from './server/slots'
+import { validateCoachSummary } from './server/slots'
 import { templateFloor } from './server/floor'
 import { generatePuzzles } from './puzzles/generate'
 import { fromLichess } from './sync/lichess'
@@ -108,7 +108,8 @@ it.runIf(process.env.GATE)('explanation gate', async () => {
       const p = built.packet
       p.meta.packetHash = await packetHash({ fen: report.fen, solution: report.solution, band })
       const floor = templateFloor(p)
-      const floorCheck = validateSlots({ slots: floor }, p).violations
+      const floorWhy = floor.find(s => s.slot === 'why')?.text ?? ''
+      const floorCheck = validateCoachSummary({ summary: floorWhy }, p).violations
       const n = key ? await narrate(p, openRouter(key)) : undefined
       cost += n?.cost ?? 0
       results.push({
@@ -122,11 +123,9 @@ it.runIf(process.env.GATE)('explanation gate', async () => {
         floorViolations: floorCheck,
         source: n?.source,
         path: n?.path,
-        untraced: n?.untraced,
         reason: n?.reason,
-        pruned: n?.pruned,
+        summary: n?.summary ?? floorWhy,
         draftLints: n?.draftLints,
-        cuts: n?.cuts,
         calls: n?.calls,
         cost: n?.cost,
         models: n?.models,

@@ -1,4 +1,5 @@
 import type { CertTier, EngineRun, Packet } from './server/packet'
+import type { PonderPriors } from './server/ponderPriors'
 import type { Slot } from './server/render'
 import Dexie, { type EntityTable, type Table } from 'dexie'
 import type { Card } from 'ts-fsrs'
@@ -99,6 +100,8 @@ export interface ExplanationRow {
   promptVersion: string
   version: number // EXPLAIN_VERSION when it was made
   habitId: string | null // for the next explanations' anti-repeat window; null when no habit fit the packet
+  ponder?: PonderPriors
+  userElo?: number
   createdAt: number
   packet: Packet
 }

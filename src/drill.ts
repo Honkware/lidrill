@@ -15,8 +15,10 @@ import { checkColor } from './checkColor'
 import { db, type Game, type Puzzle } from './db'
 import { CERT_RUN_VERSION, contextFor, explain, EXPLAIN_VERSION, type ExplainResult } from './explain'
 import { whyShapes, type WhyStored } from './puzzles/whyShapes'
-import { renderSlot, type BoardLink, type Segment } from './server/render'
-import type { Packet, SlotName } from './server/packet'
+import { membershipOf, solvingRefOf, type Packet, type SlotName } from './server/packet'
+import { formatPonderLine } from './server/ponderPriors'
+import { linkPlainText, plain, renderSlot, type BoardLink, type Segment } from './server/render'
+import type { FrameContext } from './server/slots'
 import { recordAttempt } from './train'
 import { landSound, sound } from './sound'
 
@@ -155,7 +157,16 @@ export class Drill {
   nextCard?: Card
   flipped = false
   showWhy = false
-  why?: { loading?: boolean; refining?: boolean; progress?: [number, number]; slots?: { slot: SlotName; segments: Segment[] }[]; floor?: boolean; error?: string }
+  why?: {
+    loading?: boolean
+    refining?: boolean
+    progress?: [number, number]
+    slots?: { slot: SlotName; segments: Segment[] }[]
+    ponderLine?: Segment[]
+    motif?: string
+    floor?: boolean
+    error?: string
+  }
   readonly puzzle: Puzzle
   readonly opts: DrillOptions
   private cg?: Api
@@ -784,10 +795,32 @@ export class Drill {
   flagWhy(fetchFn: typeof fetch = fetch) {
     if (!this.canFlagWhy || this.whyFlagged) return
     this.whyFlagged = true
-    const text = this.why!.slots!.map(s => s.segments.map(g => g.text).join('')).join('\n')
+    const lines = this.why!.slots!.map(s => plain(s.segments))
+    if (this.why!.ponderLine?.length) lines.push(plain(this.why!.ponderLine))
+    const text = lines.join('\n')
     const body = { fen: this.puzzle.fen, played: this.puzzle.played, best: this.puzzle.solution[0], tried: this.firstTry, floor: !!this.why!.floor, version: EXPLAIN_VERSION, text }
     void fetchFn('/api/flag', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => {})
     this.redraw()
+  }
+
+  private formatWhy(r: ExplainResult, refining = false): NonNullable<Drill['why']> {
+    const packet = this.opts.consistency?.(r.packet) ?? r.packet
+    const frame: FrameContext = {
+      membership: membershipOf(this.solvedMove, packet),
+      solvingRef: solvingRefOf(this.solvedMove, packet),
+    }
+    const slots = r.slots.map(s => ({ slot: s.slot, segments: renderSlot(s, packet, r.ponder) }))
+    const rawPattern = r.slots.find(s => s.slot === 'pattern')
+    const motif = rawPattern && !rawPattern.text.includes('{ref:') ? plain(renderSlot(rawPattern, packet, r.ponder)).trim() || undefined : undefined
+    const rawPonder = r.ponder ? formatPonderLine(r.ponder, packet, frame) : undefined
+    const ponderLine = rawPonder ? linkPlainText(rawPonder, packet, r.ponder) : undefined
+    return {
+      slots,
+      ...(ponderLine?.length ? { ponderLine } : {}),
+      ...(motif ? { motif } : {}),
+      floor: r.floor,
+      ...(refining ? { refining: true } : {}),
+    }
   }
 
   // A short worded explanation built from the engine lines
@@ -809,8 +842,7 @@ export class Drill {
         if (this.destroyed) return
         this.stored = { ...this.stored, packet: r.packet }
         this.syncShapes()
-        const packet = this.opts.consistency?.(r.packet) ?? r.packet
-        this.why = { slots: r.slots.map(s => ({ slot: s.slot, segments: renderSlot(s, packet) })), floor: true, refining: true }
+        this.why = this.formatWhy(r, true)
         this.redraw()
       }
       const e = await pipeline.whileExplaining(() =>
@@ -832,8 +864,7 @@ export class Drill {
       // The packet may certify a threat the stored runs could not show
       this.stored = { ...this.stored, packet: e.packet }
       this.syncShapes()
-      const packet = this.opts.consistency?.(e.packet) ?? e.packet
-      this.why = { slots: e.slots.map(s => ({ slot: s.slot, segments: renderSlot(s, packet) })), floor: e.floor }
+      this.why = this.formatWhy(e, false)
     } catch (e) {
       if (this.destroyed) return
       if (this.why?.slots) {

@@ -160,6 +160,16 @@ def ponder_policy(body: openings.PolicyBody, x_lidrill_key: str | None = Header(
         raise HTTPException(400, str(e))
 
 
+@app.post("/ponder/priors")
+def ponder_priors(body: openings.PriorsBody, x_lidrill_key: str | None = Header(default=None)) -> dict[str, dict[str, list]]:
+    """Ponder's legal-move distributions at up to three Elo levels for a FEN."""
+    guard(x_lidrill_key)
+    try:
+        return {"policies": openings.priors(opponent.model(), body.fen, body.levels, body.moves)}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 class DrawBody(BaseModel):
     moves: list[str]
     level: int

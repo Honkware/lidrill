@@ -2,11 +2,13 @@ import { issue, verify } from '../src/server/guard'
 import type { Band } from '../src/db'
 import { explainCacheKey, explainStoreKey } from '../src/server/explainCache'
 import { EXPLAIN_VERSION } from '../src/server/explainVersion'
+import { canonicalFen } from '../src/server/gamestate'
 import { narrate, type Narration } from '../src/server/narrate'
 import { openRouter } from '../src/server/openrouter'
 import { workersAi, type WorkersAiBinding } from '../src/server/workersAi'
 import { reconcileWithLine } from '../src/server/consistency'
-import { BANDS, buildPacket, membershipOf, packetHash, packetProblems, stampTier, validPacket, validReport, type Packet } from '../src/server/packet'
+import { BANDS, buildPacket, membershipOf, packetHash, packetProblems, solvingRefOf, stampTier, validPacket, validReport, type Packet } from '../src/server/packet'
+import { buildPonderPriors, clampPonderElo, masterEloFor, type PolicyMap, type PonderPriors } from '../src/server/ponderPriors'
 import { templateFloor } from '../src/server/floor'
 import type { Slot } from '../src/server/render'
 import { sha256Hex } from '../src/server/sha256'
@@ -123,6 +125,7 @@ interface Answer {
   reason?: string
   models: string[]
   frame: string
+  ponder?: PonderPriors
 }
 
 function answered(a: Answer, path: Path, calls: number, cost: number, cacheControl = 'no-store'): Response {
@@ -148,6 +151,62 @@ function storedAnswer(text: string | null): Answer | undefined {
   }
 }
 
+const validUserElo = (v: unknown): v is number | undefined =>
+  v === undefined || (typeof v === 'number' && Number.isFinite(v) && v >= 600 && v <= 2600)
+
+function validPolicyMap(raw: unknown): PolicyMap | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const entries = Object.entries(raw as Record<string, unknown>)
+  if (!entries.length) return undefined
+  for (const [, list] of entries) {
+    if (!Array.isArray(list)) return undefined
+    for (const item of list) {
+      if (!item || typeof item !== 'object') return undefined
+      const { uci, p } = item as { uci?: unknown; p?: unknown }
+      if (typeof uci !== 'string' || typeof p !== 'number' || !Number.isFinite(p)) return undefined
+    }
+  }
+  return raw as PolicyMap
+}
+
+async function fetchPonderPriors(
+  pkt: Packet,
+  userElo: number,
+  env: Env,
+  ctx: { waitUntil(p: Promise<unknown>): void },
+): Promise<PonderPriors | undefined> {
+  try {
+    const masterElo = masterEloFor(userElo)
+    const levels = userElo < masterElo ? [userElo, masterElo] : [userElo]
+    const fen = canonicalFen(pkt.position.fenBefore) ?? pkt.position.fenBefore
+    const kvKey = `ponder/v1/${sha256Hex(`${fen}|${levels.join(',')}`)}`
+    const cachedRaw = await env.PACKETS.get(kvKey).catch(() => null)
+    if (cachedRaw) {
+      try {
+        const cached = validPolicyMap(JSON.parse(cachedRaw))
+        if (cached) return buildPonderPriors(cached, pkt, userElo, masterElo)
+      } catch {
+        // ignore: corrupt KV entry falls through to backend fetch
+      }
+    }
+    if (!env.BACKEND_URL || !env.LIDRILL_KEY) return undefined
+    const res = await fetch(`${env.BACKEND_URL}/ponder/priors`, {
+      method: 'POST',
+      headers: { 'x-lidrill-key': env.LIDRILL_KEY, 'content-type': 'application/json' },
+      body: JSON.stringify({ fen: pkt.position.fenBefore, levels }),
+      signal: AbortSignal.timeout(2500),
+    }).catch(() => undefined)
+    if (!res?.ok) return undefined
+    const data = (await res.json().catch(() => undefined)) as { policies?: unknown } | undefined
+    const policies = validPolicyMap(data?.policies)
+    if (!policies) return undefined
+    ctx.waitUntil(env.PACKETS.put(kvKey, JSON.stringify(policies), { expirationTtl: PACKET_TTL }).catch(() => {}))
+    return buildPonderPriors(policies, pkt, userElo, masterElo)
+  } catch {
+    return undefined
+  }
+}
+
 // One narration over a packet that already passed its self-check: the
 // narrator (or the floor), cost-accounted. A model-written answer is kept in
 // two places. The packet store holds it for 30 days under the position, so
@@ -156,13 +215,21 @@ function storedAnswer(text: string | null): Answer | undefined {
 // it answers before the rate limit, and it stops a floor that cost two
 // failed drafts from being retried on every tap. Its key carries the solve
 // frame, so a different solving move never receives another player's framing.
-async function narrateAndCache(pkt: Packet, solved: string | undefined, cacheKey: Request, ctx: { waitUntil(p: Promise<unknown>): void }, env: Env): Promise<Response> {
+async function narrateAndCache(
+  pkt: Packet,
+  solved: string | undefined,
+  rawUserElo: number | undefined,
+  cacheKey: Request,
+  ctx: { waitUntil(p: Promise<unknown>): void },
+  env: Env,
+): Promise<Response> {
   const problems = packetProblems(pkt)
   const solve = { move: solved, membership: membershipOf(solved, pkt) }
-  const detail = `frame=${solve.membership} band=${pkt.context.band}`
+  const userElo = clampPonderElo(rawUserElo, pkt.context.band)
+  const detail = `frame=${solve.membership} band=${pkt.context.band} elo=${userElo}`
   const keep = (a: Answer) => ctx.waitUntil((caches as unknown as { default: Cache }).default.put(cacheKey, answered(a, 'cache', 0, 0, 'public, max-age=86400')))
 
-  const storeKey = explainStoreKey({ fen: pkt.position.fenBefore, played: pkt.played?.uci, best: pkt.best.uci, band: pkt.context.band, tried: pkt.tried?.uci, solved })
+  const storeKey = explainStoreKey({ fen: pkt.position.fenBefore, played: pkt.played?.uci, best: pkt.best.uci, band: pkt.context.band, tried: pkt.tried?.uci, solved, userElo })
   const stored = problems.length ? undefined : storedAnswer(await env.PACKETS.get(storeKey))
   if (stored) {
     keep(stored)
@@ -170,12 +237,14 @@ async function narrateAndCache(pkt: Packet, solved: string | undefined, cacheKey
     return answered(stored, 'cache', 0, 0)
   }
 
+  const priors = await fetchPonderPriors(pkt, userElo, env, ctx)
   const caller = env.AI ? workersAi(env.AI, env.AI_MODEL) : env.OPENROUTER_API_KEY ? openRouter(env.OPENROUTER_API_KEY, 12_000, undefined, true) : undefined
+  const frame = {
+    membership: solve.membership,
+    solvingRef: solvingRefOf(solved, pkt),
+  }
   const floorOnly = (reason: string) => ({
-    slots: templateFloor(pkt, {
-      membership: solve.membership,
-      solvingRef: solve.membership === 'set' ? (pkt.alternatives.find(a => a.uci === solved)?.id ?? undefined) : undefined,
-    }),
+    slots: templateFloor(pkt, frame, priors),
     source: 'floor' as const,
     reason,
     calls: 0,
@@ -186,9 +255,17 @@ async function narrateAndCache(pkt: Packet, solved: string | undefined, cacheKey
   const n = problems.length
     ? floorOnly(`packet self-check: ${problems[0]}`)
     : caller
-      ? await narrate(pkt, caller, solve, { fast: true })
+      ? await narrate(pkt, caller, solve, { ponder: priors })
       : floorOnly('no explanation model configured')
-  const a: Answer = { slots: n.slots, packet: pkt, source: n.source, reason: n.reason, models: n.models, frame: solve.membership }
+  const a: Answer = {
+    slots: n.slots,
+    packet: pkt,
+    source: n.source,
+    reason: n.reason,
+    models: n.models,
+    frame: solve.membership,
+    ...(priors ? { ponder: priors } : {}),
+  }
   keep(a)
   // A floor is not stored: the next ask may get a draft that passes
   if (n.source === 'model') ctx.waitUntil(env.PACKETS.put(storeKey, JSON.stringify(a), { expirationTtl: PACKET_TTL }))
@@ -200,11 +277,12 @@ async function narrateAndCache(pkt: Packet, solved: string | undefined, cacheKey
 // reference; the packet - including its narrative context - was baked at
 // POST /api/packet time. A miss sends the client back to the legacy
 // certify-and-POST path, which is the migration safety net.
-async function explainV2(raw: unknown, packetHashWanted: string, env: Env): Promise<{ packet: Packet; solved?: string } | Response> {
-  const q = raw as { band?: unknown; tried?: unknown; solved?: unknown }
+async function explainV2(raw: unknown, packetHashWanted: string, env: Env): Promise<{ packet: Packet; solved?: string; userElo?: number } | Response> {
+  const q = raw as { band?: unknown; tried?: unknown; solved?: unknown; userElo?: unknown }
   if (!BANDS.includes(q.band as Band)) return json({ error: "That isn't a packet reference." }, 400)
   if (q.tried !== undefined && typeof q.tried !== 'string') return json({ error: "That isn't a packet reference." }, 400)
   if (q.solved !== undefined && (typeof q.solved !== 'string' || !UCI.test(q.solved))) return json({ error: "That isn't a packet reference." }, 400)
+  if (!validUserElo(q.userElo)) return json({ error: "That isn't a packet reference." }, 400)
   const stored = await env.PACKETS.get(packetHashWanted)
   let pkt: Packet | undefined
   try {
@@ -216,10 +294,10 @@ async function explainV2(raw: unknown, packetHashWanted: string, env: Env): Prom
   if (!pkt) return json({ error: 'packet-miss' }, 404)
   if (pkt.context.band !== q.band) return json({ error: 'This explanation was built for another level.' }, 409)
   if (q.tried !== undefined && pkt.tried?.uci !== q.tried) return json({ error: 'packet-miss' }, 404)
-  return { packet: pkt, solved: q.solved }
+  return { packet: pkt, solved: q.solved, userElo: q.userElo }
 }
 
-// The browser's Stockfish report → packet → narrator (or floor). The answer
+// The browser's Stockfish report -> packet -> narrator (or floor). The answer
 // is cached by request body, so replaying a request costs nothing. Accepts
 // the legacy report-in shape (v1) and the slim packet-reference shape (v2).
 async function explain(request: Request, env: Env, ctx: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
@@ -228,7 +306,7 @@ async function explain(request: Request, env: Env, ctx: { waitUntil(p: Promise<u
 
   // Version in the key: an EXPLAIN_VERSION bump must not serve the old shape;
   // the key also carries the solve frame via the request's solving move
-  //a different move - a different frame - is a different entry
+  // a different move - a different frame - is a different entry
   const cacheKey = explainCacheKey(EXPLAIN_VERSION, g.body)
   const cache = (caches as unknown as { default: Cache }).default
   const hit = await cache.match(cacheKey)
@@ -250,7 +328,7 @@ async function explain(request: Request, env: Env, ctx: { waitUntil(p: Promise<u
     if (typeof wanted !== 'string' || !wanted.startsWith('sha256:')) return json({ error: "That isn't a packet reference." }, 400)
     const v2 = await explainV2(raw, wanted, env)
     if (v2 instanceof Response) return v2
-    return narrateAndCache(v2.packet, v2.solved, cacheKey, ctx, env)
+    return narrateAndCache(v2.packet, v2.solved, v2.userElo, cacheKey, ctx, env)
   }
 
   if (raw && typeof raw === 'object' && 'best' in raw && (raw as { best: { san?: unknown } }).best?.san) return json({ error: 'lidrill was updated. Reload the page.' }, 409)
@@ -260,6 +338,8 @@ async function explain(request: Request, env: Env, ctx: { waitUntil(p: Promise<u
   // contrast (miss) frame serves, as before
   const solved = (raw as { solved?: unknown }).solved
   if (solved !== undefined && (typeof solved !== 'string' || !UCI.test(solved))) return json({ error: "That isn't a puzzle report." }, 400)
+  const userElo = (raw as { userElo?: unknown }).userElo
+  if (!validUserElo(userElo)) return json({ error: "That isn't a puzzle report." }, 400)
   const built = buildPacket(report)
   if (!built.ok) return json({ error: `That position can't be explained (${built.error}).` }, 422)
   const pkt = reconcileWithLine(stampTier(built.packet, 'client-lite'), report.lineCp)
@@ -274,7 +354,7 @@ async function explain(request: Request, env: Env, ctx: { waitUntil(p: Promise<u
   }
 
   // A packet that fails its own self-check never reaches the model
-  return narrateAndCache(pkt, solved, cacheKey, ctx, env)
+  return narrateAndCache(pkt, solved, userElo, cacheKey, ctx, env)
 }
 
 // --- Server tier: /api/sync/* and /api/ponder/* (/api/maia/*) are the two doors to

@@ -1,9 +1,10 @@
 import { createEmptyCard } from 'ts-fsrs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CertifyOptions, Engine } from './analysis/engine'
-import { db, type Puzzle } from './db'
-import { certifyReport, explain, EXPLAIN_VERSION, isCurrent, kindOf, rowId, uploadPacket } from './explain'
+import { db, type Game, type Puzzle } from './db'
+import { certifyReport, contextFor, explain, EXPLAIN_VERSION, isCurrent, kindOf, rowId, uploadPacket } from './explain'
 import { buildPacket, REPORT_SCHEMA, validReport, type EngineReport } from './server/packet'
+import { clampPonderElo, type PonderPriors } from './server/ponderPriors'
 import { templateFloor } from './server/floor'
 
 const fen = 'r3k3/8/8/3N4/8/8/8/4K3 w - - 0 1'
@@ -55,6 +56,9 @@ const fakeEngine = (calls: [string, CertifyOptions][] = []) =>
 beforeEach(async () => {
   await db.certs.clear()
   await db.explanations.clear()
+  await db.profile.clear()
+  await db.games.clear()
+  await db.journal.clear()
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -105,7 +109,7 @@ describe('explain', () => {
     expect(e.floor).toBe(true)
     expect(sent[1].headers!['x-lidrill-proof']).toMatch(/^abc\.\d+\.4\.s\.\d+$/)
     const row = await db.explanations.get(rowId(puzzle.id))
-    expect(row?.slots.map(s => s.slot)).toEqual(['whatHappened', 'why', 'pattern', 'nextTime'])
+    expect(row?.slots.map(s => s.slot)).toEqual(['why', 'pattern', 'nextTime'])
     expect(isCurrent(row, 'club')).toBe(true)
     expect(isCurrent(row, 'advanced')).toBe(false) // another band asks again
     sent.length = 0
@@ -212,7 +216,7 @@ describe('explain', () => {
       floors.push({ floor: r.floor, slots: r.slots.map(s => s.slot) })
     })
     await vi.waitFor(() => expect(floors).toHaveLength(1))
-    expect(floors[0]).toEqual({ floor: true, slots: ['whatHappened', 'why', 'pattern', 'nextTime'] })
+    expect(floors[0]).toEqual({ floor: true, slots: ['why', 'pattern', 'nextTime'] })
 
     releaseExplain()
     const final = await pending
@@ -231,7 +235,7 @@ describe('explain', () => {
     const res = await explain(puzzle, [fakeEngine()], { band: 'club' }, undefined, undefined, undefined, r => floors.push(r.floor))
     expect(floors).toEqual([true])
     expect(res.floor).toBe(true)
-    expect(res.slots.map(s => s.slot)).toEqual(['whatHappened', 'why', 'pattern', 'nextTime'])
+    expect(res.slots.map(s => s.slot)).toEqual(['why', 'pattern', 'nextTime'])
   })
 
   it('skips explainSlim when tried is set or certs are already cached, and never calls /api/packet', async () => {
@@ -279,5 +283,101 @@ describe('explain', () => {
     const row = await db.explanations.get(rowId(puzzle.id, 'd5f6'))
     expect(row?.floor).toBe(true)
     expect(isCurrent(row, 'club')).toBe(true)
+  })
+
+  it('contextFor derives userElo from game rating, profile rapid -> classical -> blitz fallback, and band default', async () => {
+    await db.profile.put({
+      id: 'me',
+      band: 'club',
+      bandHistory: [],
+      swingThresholdCp: 150,
+      marginCp: 100,
+      ratings: {
+        rapid: { rating: 1550, games: 20 },
+        classical: { rating: 1640, games: 10 },
+        blitz: { rating: 1380, games: 50 },
+      },
+    })
+    expect((await contextFor(puzzle)).userElo).toBe(1550)
+
+    const game: Game = {
+      id: 'g',
+      site: 'lichess',
+      url: 'https://lichess.org/g',
+      pgn: '',
+      color: 'white',
+      result: 'loss',
+      rating: 1425,
+      speed: 'rapid',
+      eco: 'C50',
+      opening: 'Italian Game',
+      playedAt: 1000,
+      moves: [],
+      termination: 'normal',
+    }
+    expect((await contextFor(puzzle, game)).userElo).toBe(1450)
+
+    await db.profile.update('me', { ratings: { classical: { rating: 1640, games: 10 }, blitz: { rating: 1380, games: 50 } } })
+    expect((await contextFor(puzzle, { ...game, rating: 0 })).userElo).toBe(1650)
+
+    await db.profile.update('me', { ratings: { blitz: { rating: 1380, games: 50 } } })
+    expect((await contextFor(puzzle)).userElo).toBe(1400)
+
+    await db.profile.update('me', { ratings: {} })
+    expect((await contextFor(puzzle)).userElo).toBe(clampPonderElo(undefined, 'club'))
+  })
+
+  it('forwards userElo in slim v2 and stores ponder + userElo', async () => {
+    const packet = packetFor()
+    const ponder: PonderPriors = { userElo: 1500, masterElo: 2400, bestP: 0.19, bestMasterP: 0.84, playedP: 0.36 }
+    const slimBodies: unknown[] = []
+    vi.stubGlobal('fetch', async (url: string, init?: { body?: string }) => {
+      if (url === '/api/challenge') return new Response(JSON.stringify({ nonce: 'abc', exp: Date.now() + 60000, bits: 4, sig: 's' }))
+      const body = JSON.parse(init!.body!)
+      slimBodies.push(body)
+      return new Response(JSON.stringify({ slots: templateFloor(packet), packet, ponder, source: 'model', version: EXPLAIN_VERSION }))
+    })
+    const res = await explain(puzzle, [fakeEngine()], { band: 'club', userElo: 1500 })
+    expect(slimBodies).toEqual([{ v: 2, packetHash: expect.stringMatching(/^sha256:/), band: 'club', userElo: 1500 }])
+    expect(res.ponder).toEqual(ponder)
+    expect(res.floor).toBe(false)
+    const row = await db.explanations.get(rowId(puzzle.id))
+    expect(row?.ponder).toEqual(ponder)
+    expect(row?.userElo).toBe(1500)
+    expect(isCurrent(row, 'club', 1500)).toBe(true)
+    expect(isCurrent(row, 'club', 1650)).toBe(false)
+  })
+
+  it('forwards userElo on v1 POST, keeps onFloor ponder undefined, and re-fetches when userElo changes', async () => {
+    const sentElos: number[] = []
+    const floors: { floor: boolean; ponder?: PonderPriors }[] = []
+    vi.stubGlobal('fetch', async (url: string, init?: { body?: string }) => {
+      if (url === '/api/challenge') return new Response(JSON.stringify({ nonce: 'abc', exp: Date.now() + 60000, bits: 4, sig: 's' }))
+      const body = JSON.parse(init!.body!) as EngineReport & { v?: number; userElo?: number }
+      if (body.v === 2) return new Response(JSON.stringify({ error: 'packet-miss' }), { status: 404 })
+      sentElos.push(body.userElo!)
+      const built = buildPacket(validReport(body)!)
+      if (!built.ok) throw new Error(built.error)
+      const ponder: PonderPriors = { userElo: body.userElo!, masterElo: 2400, bestP: 0.12, bestMasterP: 0.81, playedP: 0.44 }
+      return new Response(JSON.stringify({ slots: templateFloor(built.packet, undefined, ponder), packet: built.packet, ponder, source: 'model', version: EXPLAIN_VERSION }))
+    })
+
+    const first = await explain(puzzle, [fakeEngine()], { band: 'club', userElo: 1450 }, undefined, undefined, undefined, r =>
+      floors.push({ floor: r.floor, ponder: r.ponder }),
+    )
+    expect(floors).toEqual([{ floor: true, ponder: undefined }])
+    expect(sentElos).toEqual([1450])
+    expect(first.ponder?.userElo).toBe(1450)
+
+    // Same userElo serves from IndexedDB with ponder intact and zero network calls
+    const cached = await explain(puzzle, [fakeEngine()], { band: 'club', userElo: 1450 })
+    expect(sentElos).toEqual([1450])
+    expect(cached.ponder).toEqual(first.ponder)
+
+    // Changed userElo invalidates local row and asks /api/explain again
+    const updated = await explain(puzzle, [fakeEngine()], { band: 'club', userElo: 1700 })
+    expect(sentElos).toEqual([1450, 1700])
+    expect(updated.ponder?.userElo).toBe(1700)
+    expect((await db.explanations.get(rowId(puzzle.id)))?.userElo).toBe(1700)
   })
 })

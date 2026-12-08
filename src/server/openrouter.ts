@@ -52,7 +52,7 @@ export function openRouter(apiKey: string, timeoutMs = 45_000, log: CallLog = js
             { role: 'system', content: c.system },
             { role: 'user', content: c.user },
           ],
-          response_format: { type: 'json_schema', json_schema: { name: c.pass === 'decompose' ? 'claims' : 'slots', strict: true, schema: c.schema } },
+          response_format: { type: 'json_schema', json_schema: { name: 'explanation', strict: true, schema: c.schema } },
           provider: { require_parameters: true, ...(c.routing ? { max_price: { prompt: c.routing.usdPerMTokIn, completion: c.routing.usdPerMTokOut } } : {}) },
           ...(c.routing ? { plugins: [{ id: 'auto-router', cost_tier: 'low' }] } : {}),
           reasoning: { exclude: true, effort: fast ? 'none' : 'low' },

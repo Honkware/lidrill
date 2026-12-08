@@ -28,10 +28,10 @@ export function explainCacheKey(version: number, body: string): Request {
 
 // The key of a finished explanation in the packet store: the position, the
 // game move, the best move and the band, under the prompt and explanation
-// versions so a bump of either starts clean. The wrong try and the solving
-// move are in it because they change what the text says. Unlike the entry
+// versions so a bump of either starts clean. The wrong try, solving move, and
+// user Elo are in it because they change what the text says. Unlike the entry
 // above it doesn't depend on the request body, so a second player with the
-// same position, or the same player from another place, gets the stored text.
-export function explainStoreKey(k: { fen: string; played?: string; best: string; band: Band; tried?: string; solved?: string }): string {
+// same position and rating, or the same player from another place, gets the stored text.
+export function explainStoreKey(k: { fen: string; played?: string; best: string; band: Band; tried?: string; solved?: string; userElo?: number }): string {
   return `why/${PROMPT_VERSION}/${EXPLAIN_VERSION}/${sha256Hex(canonicalJSON({ ...k, fen: canonicalFen(k.fen) ?? k.fen }))}`
 }

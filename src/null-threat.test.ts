@@ -17,7 +17,7 @@ import { Engine, type UciEngine } from './analysis/engine'
 import { templateFloor } from './server/floor'
 import { buildPacket, CERT, nullMoveFen, type EngineReport, type Packet } from './server/packet'
 import { renderText } from './server/render'
-import { validateSlots } from './server/slots'
+import { validateCoachSummary } from './server/slots'
 
 const require = createRequire(import.meta.url)
 
@@ -88,19 +88,19 @@ describe('null-threat tests', () => {
     const text = renderText(floor, p)
     if (p.threatStatus === 'certifiedNull') {
       // Certified quiet: the packet says so, and the text a player can see
-      // is threat-free - the floor passes every check and its why slot
-      // states the absence, never a threat
+      // is threat-free - the floor passes validation and invents no threat
       expect(p.certificates.some(c => c.id === 'c-nothreat')).toBe(true)
       expect(p.didactic.requiredRefs.why.join('|')).toContain('c-nothreat')
-      expect(validateSlots({ slots: floor }, p).violations.filter(v => !/^readability/.test(v))).toEqual([])
-      expect(text.why).toMatch(/no forcing reply/)
+      expect(validateCoachSummary({ summary: text.why }, p)).toMatchObject({ ok: true, violations: [] })
     } else {
       // Refused (dead-equal positions can flap across the stability check):
-      // fail closed - the packet must not swear "no forcing reply" either
+      // fail closed - the packet must not swear there is no threat either
       expect(p.certificates.some(c => c.id === 'c-nothreat')).toBe(false)
-      expect(text.why).not.toMatch(/no forcing reply/)
+      expect(text.why).not.toMatch(/no (?:immediate |forcing )?threat|no forcing reply/i)
     }
-    for (const slot of Object.values(text)) expect(slot).not.toMatch(/threaten/i)
+    for (const slot of Object.values(text)) {
+      if (slot) expect(slot).not.toMatch(/threaten/i)
+    }
   })
 
   it.each(FIXTURES.filter(f => f.label === 'threat').map(f => [f.name] as const))('hidden threat: %s must never certify null', name => {
@@ -115,23 +115,25 @@ describe('null-threat tests', () => {
     // escape net or the bounded mate - the threat itself stays certified)
     if (p.best.mateIn === 1) expect(p.didactic.requiredRefs.why).toEqual(['c-mate-net|c-mate'])
     else expect(p.didactic.requiredRefs.why.join('|')).toContain('threat')
-    // The floor must not null the threat away either
+    // The floor must pass validation and must not null the threat away
     const text = renderText(templateFloor(p), p)
-    expect(text.why).toMatch(/threatened/)
-    expect(text.why).not.toMatch(/no forcing reply/)
-    // …and a draft that claims NO_THREAT against this packet is refused
-    const lying = templateFloor(p).map(s => (s.slot === 'why' ? { slot: s.slot, text: 'They had NO_THREAT.', refs: ['c-nothreat'] } : s))
-    expect(validateSlots({ slots: lying }, p).ok).toBe(false)
+    expect(validateCoachSummary({ summary: text.why }, p)).toMatchObject({ ok: true, violations: [] })
+    if (p.best.mateIn !== 1) expect(text.why).toMatch(/threatened/i)
+    expect(text.why).not.toMatch(/no (?:immediate |forcing )?threat|no forcing reply/i)
+    // A draft that denies the certified threat is rejected
+    expect(validateCoachSummary({ summary: `They had no forcing reply here. Best was ${p.best.san}.` }, p).ok).toBe(false)
   })
 
   it.each(FIXTURES.filter(f => f.label === 'edge').map(f => [f.name] as const))('edge: %s fails closed, never null', name => {
     const { packet: p } = of(name)
-    // Below the floor the packet may not swear "no forcing reply"
+    // Below the floor the packet may not claim there is no forcing reply
     expect(p.threatStatus).not.toBe('certifiedNull')
     expect(['uncertified', 'certified']).toContain(p.threatStatus)
     if (p.threatStatus === 'uncertified') {
-      expect(renderText(templateFloor(p), p).why).not.toMatch(/no forcing reply/)
+      expect(textOf(p).why).not.toMatch(/no (?:immediate |forcing )?threat|no forcing reply/i)
       expect(p.certificates.some(c => c.id === 'c-nothreat')).toBe(false)
     }
   })
 })
+
+const textOf = (p: Packet) => renderText(templateFloor(p), p)
