@@ -35,10 +35,20 @@ describe('buildQueue', () => {
     expect(q.puzzles.slice(firstExt).every(p => p.source === 'lichess')).toBe(false)
   })
 
-  it('fills with Lichess puzzles only up to the share when own puzzles run out', () => {
+  it('keeps the 30% cap when own puzzles fill the rest', () => {
+    const own = Array.from({ length: 7 }, () => puzzle('hang'))
+    const ext = Array.from({ length: 10 }, () => puzzle('external', 'hang', 1, 'lichess'))
+    const q = buildQueue([...ext, ...own], [...own, ...ext], +now - 3600e3, now)
+    expect(q.puzzles.length).toBe(DAILY_CAP)
+    expect(q.puzzles.filter(p => p.source === 'lichess').length).toBe(Math.floor(DAILY_CAP * 0.3))
+  })
+
+  it('backfills remaining daily slots with Lichess puzzles when own puzzles run short', () => {
     const own = [puzzle('hang')]
     const ext = Array.from({ length: 10 }, () => puzzle('external', 'hang', 1, 'lichess'))
-    expect(buildQueue([...own, ...ext], own, undefined, now).puzzles.length).toBe(1 + Math.floor(DAILY_CAP * 0.3))
+    const q = buildQueue([...own, ...ext], own, undefined, now)
+    expect(q.puzzles.length).toBe(DAILY_CAP)
+    expect(q.puzzles.filter(p => p.source === 'lichess').length).toBe(DAILY_CAP - 1)
   })
 
   it('gives at least 60% to the most common leak label', () => {

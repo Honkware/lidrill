@@ -7,7 +7,7 @@ import type { Game, Move } from '../db'
 import { bandFromRatings, computeBand } from '../profile'
 import { pgnMoves } from '../sync/pgn'
 import { findLevel, maiaFindable, moreFindable } from './findable'
-import { findCandidates, generatePuzzles, hasPoint, isUnique, povCp, secondAlsoWins, SOLUTION_PLIES_CAP } from './generate'
+import { findCandidates, generatePuzzles, hasPoint, isPlayableOutcome, isUnique, povCp, secondAlsoWins, SOLUTION_PLIES_CAP, winChance } from './generate'
 
 const require = createRequire(import.meta.url)
 
@@ -69,8 +69,20 @@ describe('candidates', () => {
 
 describe('uniqueness', () => {
   const r = (cp: number | undefined, mate?: number): SearchResult => ({ eval: { cp, mate }, pv: ['e2e4'], depth: 18, multipv: 1 })
-  it('needs a gap of at least the margin, or mate against no mate', () => {
-    expect(isUnique([r(300), r(150)], 150)).toBe(true)
+  it('computes Lichess win probability from cp or mate', () => {
+    expect(winChance({ cp: 0 })).toBeCloseTo(0.5, 5)
+    expect(winChance({ cp: 400 })).toBeGreaterThan(0.8)
+    expect(winChance({ cp: 400 }) - winChance({ cp: 0 })).toBeGreaterThanOrEqual(0.30)
+    expect(winChance({ mate: 2 })).toBe(1)
+    expect(winChance({ mate: -2 })).toBe(0)
+    expect(winChance({ mate: 2 }, 'black')).toBe(0)
+    expect(winChance({ cp: 300 }, 'black')).toBeCloseTo(winChance({ cp: -300 }, 'white'), 8)
+  })
+  it('needs both the cp margin and the win-chance gap, or mate against no mate', () => {
+    expect(isUnique([r(300), r(0)], 150)).toBe(true)
+    expect(isUnique([r(300), r(150)], 150)).toBe(false)
+    expect(isUnique([r(40), r(-100)], 150)).toBe(false)
+    expect(isUnique([r(0), r(-270)], 150)).toBe(true)
     expect(isUnique([r(300), r(200)], 150)).toBe(false)
     expect(isUnique([r(undefined, 2), r(800)], 150)).toBe(true)
     expect(isUnique([r(undefined, 2), r(undefined, 3)], 150)).toBe(false)
@@ -79,14 +91,21 @@ describe('uniqueness', () => {
     expect(povCp({ mate: -2 }, 'white')).toBe(-1000)
     expect(povCp({ cp: 250 }, 'black')).toBe(-250)
   })
+  it('rejects already-lost outcomes while keeping defensive saves', () => {
+    expect(isPlayableOutcome(r(-50))).toBe(true)
+    expect(isPlayableOutcome(r(-75))).toBe(true)
+    expect(isPlayableOutcome(r(-76))).toBe(false)
+    expect(isPlayableOutcome(r(-200))).toBe(false)
+    expect(isPlayableOutcome(r(undefined, 2))).toBe(true)
+  })
 })
 
 // The evals are Stockfish's at depth 16 on positions from the fixture games
 describe('a second move that also wins', () => {
   const r = (cp: number | undefined, mate?: number): SearchResult => ({ eval: { cp, mate }, pv: ['e2e4'], depth: 16, multipv: 1 })
-  it('is no puzzle even when the gap clears the margin', () => {
+  it('is no puzzle even when the cp gap clears the margin', () => {
     // 8/1Rp1ppk1/3r4/8/4B1b1/1P2Q1Pr/6K1/8 w: Qg5+ at +11.3, Qf4 at +6.5
-    expect(isUnique([r(1130), r(654)], 150)).toBe(true)
+    expect(isUnique([r(1130), r(654)], 150)).toBe(false)
     expect(secondAlsoWins([r(1130), r(654)], 3)).toBe(true)
     // r1bq1rk1/p4p2/3bp3/3p2Np/Np1Pn2P/1P4P1/P1P2P2/R1BQR1K1 w: Rxe4 at +6.8, Qxh5 at +5.1
     expect(secondAlsoWins([r(676), r(507)], 3)).toBe(true)
@@ -114,18 +133,28 @@ describe('a quiet best move', () => {
     // d4 hits the bishop on c5
     expect(hasPoint(italian, ['d3d4'])).toBe(true)
   })
-  it('has none when nothing on the board changes hands or comes under attack', () => {
+  it('has none when nothing concrete changes on the board', () => {
     expect(hasPoint(italian, ['g1h1'])).toBe(false)
     expect(hasPoint(italian, ['a2a3'])).toBe(false)
+    expect(hasPoint(italian, ['h2h3'])).toBe(false)
   })
 
   const moves = pgnMoves('1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. d3 d6 5. O-O Nf6 6. Ng5 O-O')!.map((m, i) => ({ ...m, eval: { cp: i < 10 ? 30 : -320 } }))
   const scripted = (best: number) =>
     ({ searchLines: async () => [{ eval: { cp: best }, pv: ['g1h1'], depth: 16, multipv: 1 }, { eval: { cp: 0 }, pv: ['a2a3'], depth: 16, multipv: 2 }] }) as unknown as Engine
   const opts = { swingThresholdCp: 300, marginCp: 150, depth: 16, maxSolutionMoves: 3 }
-  it('with no point is a puzzle only when it beats the second move by a minor piece', async () => {
+  it('with no point requires QUIET_WIN_GAP and QUIET_MAIA_MIN_P', async () => {
     expect(await generatePuzzles(game(moves, 'white'), scripted(200), opts)).toEqual([])
+    expect(await generatePuzzles(game(moves, 'white'), scripted(300), opts)).toEqual([])
     expect(await generatePuzzles(game(moves, 'white'), scripted(400), opts)).toHaveLength(1)
+    expect(await generatePuzzles(game(moves, 'white'), scripted(400), { ...opts, findable: async () => 0.06 })).toEqual([])
+    expect(await generatePuzzles(game(moves, 'white'), scripted(400), { ...opts, findable: async () => 0.09 })).toHaveLength(1)
+  })
+  it('drops already-losing positions while keeping equal defensive saves', async () => {
+    const lost = ({ searchLines: async () => [{ eval: { cp: -200 }, pv: ['d3d4'], depth: 16, multipv: 1 }, { eval: { cp: -500 }, pv: ['a2a3'], depth: 16, multipv: 2 }] }) as unknown as Engine
+    const save = ({ searchLines: async () => [{ eval: { cp: -50 }, pv: ['d3d4'], depth: 16, multipv: 1 }, { eval: { cp: -350 }, pv: ['a2a3'], depth: 16, multipv: 2 }] }) as unknown as Engine
+    expect(await generatePuzzles(game(moves, 'white'), lost, opts)).toEqual([])
+    expect(await generatePuzzles(game(moves, 'white'), save, opts)).toHaveLength(1)
   })
 })
 
@@ -138,8 +167,8 @@ describe('findability', () => {
     const [p] = await generatePuzzles(game(moves, 'white'), engine, { ...opts, findable: async () => 0.12 })
     expect(p.maiaP).toBe(0.12)
   })
-  it('drops an answer Maia gives under 1 in 100', async () => {
-    expect(await generatePuzzles(game(moves, 'white'), engine, { ...opts, findable: async () => 0.004 })).toEqual([])
+  it('drops an answer Maia gives under 4 in 100', async () => {
+    expect(await generatePuzzles(game(moves, 'white'), engine, { ...opts, findable: async () => 0.02 })).toEqual([])
   })
   it('makes the puzzle without the field when Maia cannot be reached', async () => {
     const [p] = await generatePuzzles(game(moves, 'white'), engine, { ...opts, findable: async () => undefined })
@@ -202,7 +231,7 @@ describe('generatePuzzles with Stockfish', () => {
   }, 120_000)
 })
 
-describe('hold puzzles', () => {  // 6. Ng5 with a made-up 3.5-pawn drop; the engine below is scripted
+describe('multi-answer positions', () => {
   const moves = pgnMoves('1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. d3 d6 5. O-O Nf6 6. Ng5 O-O')!.map((m, i) => ({
     ...m,
     eval: { cp: i < 10 ? 30 : -320 },
@@ -212,18 +241,27 @@ describe('hold puzzles', () => {  // 6. Ng5 with a made-up 3.5-pawn drop; the en
     ({ searchLines: async (_: string, __: number, count: number) => (count === 2 ? holding.slice(0, 2) : holding.slice(0, count)) }) as unknown as Engine
   const opts = { swingThresholdCp: 300, marginCp: 150, depth: 16, maxSolutionMoves: 3 }
 
-  it('accepts any of 2-3 moves that keep the position', async () => {
-    const [p] = await generatePuzzles(game(moves, 'white'), scripted([line('c2c3', 40), line('h2h3', 20), line('b1c3', -10), line('f1e1', -200)]), opts)
-    expect(p.ply).toBe(11)
-    expect(p.alternatives).toEqual(['c2c3', 'h2h3', 'b1c3'])
-    expect(p.solution).toEqual(['c2c3'])
+  it('rejects multi-answer hold positions instead of emitting hold puzzles', async () => {
+    expect(await generatePuzzles(game(moves, 'white'), scripted([line('c2c3', 40), line('h2h3', 20), line('b1c3', -10), line('f1e1', -200)]), opts)).toEqual([])
+    expect(await generatePuzzles(game(moves, 'white'), scripted([line('c2c3', 40), line('h2h3', 30), line('b1c3', 20), line('f1e1', 10)]), opts)).toEqual([])
   })
 
-  it('skips positions where almost anything holds, or where the played move held', async () => {
-    const many = [line('c2c3', 40), line('h2h3', 30), line('b1c3', 20), line('f1e1', 10)]
-    expect(await generatePuzzles(game(moves, 'white'), scripted(many), opts)).toEqual([])
-    const playedHolds = [line('c2c3', 40), line('f3g5', 20), line('f1e1', -300)]
-    expect(await generatePuzzles(game(moves, 'white'), scripted(playedHolds), opts)).toEqual([])
+  it('stops extending when follow-up moves fail isPlayableOutcome', async () => {
+    let calls = 0
+    const engine = {
+      searchLines: async () =>
+        calls++ === 0
+          ? [
+              { eval: { cp: 300 }, pv: ['d3d4', 'e5d4'], depth: 16, multipv: 1 },
+              { eval: { cp: 0 }, pv: ['a2a3'], depth: 16, multipv: 2 },
+            ]
+          : [
+              { eval: { cp: -200 }, pv: ['c2c3'], depth: 16, multipv: 1 },
+              { eval: { cp: -500 }, pv: ['a2a3'], depth: 16, multipv: 2 },
+            ],
+    } as unknown as Engine
+    const [p] = await generatePuzzles(game(moves, 'white'), engine, opts)
+    expect(p.solution).toEqual(['d3d4'])
   })
 })
 

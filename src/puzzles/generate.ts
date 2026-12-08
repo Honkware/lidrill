@@ -6,10 +6,9 @@ import { createEmptyCard } from 'ts-fsrs'
 import type { Band, Eval, Game, Puzzle, PuzzleTag, PuzzleType } from '../db'
 import type { Engine, SearchResult } from '../analysis/engine'
 import { fromFen, looseList } from '../server/facts'
-import { featureBlock } from '../server/features'
 import { motifs } from '../server/motifs'
 import { uciLine } from '../server/packet'
-import { MAIA_MIN_P, type Findable } from './findable'
+import { MAIA_MIN_P, QUIET_MAIA_MIN_P, type Findable } from './findable'
 
 export interface GenerateOptions {
   swingThresholdCp: number
@@ -29,9 +28,10 @@ export interface GenerateOptions {
 // puzzle at that band - deep lines route to Replay instead
 export const SOLUTION_PLIES_CAP: Record<Band, number> = { beginner: 2, club: 3, advanced: 5 }
 
-// Bumped when the generator finds puzzles it didn't before (2: hold puzzles;
-// 3: band ply cap,); older games are then looked at again
-export const GENERATOR_VERSION = 3
+// Bumped when the generator changes what it takes (2: hold puzzles;
+// 3: band ply cap; 4: win-chance uniqueness, playable floor, no holds);
+// older games are then looked at again
+export const GENERATOR_VERSION = 4
 
 const MATE_CP = 1000
 
@@ -85,15 +85,36 @@ function sanOf(fen: string, uci: string): string {
 
 const isMate = (r: SearchResult) => r.eval.mate !== undefined && r.eval.mate > 0
 
-// Best move is unique: the gap to the second line clears the band margin, or
-// only the best line mates.
+export const WIN_CHANCE_GAP = 0.22
+export const QUIET_WIN_GAP = 0.30
+export const MIN_SAVE_CP = -75
+
+// Lichess win-probability curve: maps centipawns to [0, 1] winning chances
+export function winChance(e: Eval, color: 'white' | 'black' = 'white'): number {
+  if (e.mate !== undefined) {
+    const m = color === 'white' ? e.mate : -e.mate
+    return m > 0 ? 1 : 0
+  }
+  return 1 / (1 + Math.exp(-0.00368208 * povCp(e, color)))
+}
+
+export function isPlayableOutcome(best: SearchResult): boolean {
+  return isMate(best) || povCp(best.eval, 'white') >= MIN_SAVE_CP
+}
+
+// Best move is unique: it clears both the cp margin and the Lichess win-chance
+// gap, or only the best line mates.
 export function isUnique(lines: SearchResult[], marginCp: number): boolean {
   const [best, second] = lines
   if (!best) return false
   if (!second) return true // only one legal move: unique but trivial, caller decides
   if (isMate(best) && !isMate(second)) return true
+  if (isMate(best) && isMate(second)) return false
   const toCp = (r: SearchResult) => povCp(r.eval, 'white') // side-to-move view already
-  return toCp(best) - toCp(second) >= marginCp
+  return (
+    toCp(best) - toCp(second) >= marginCp &&
+    winChance(best.eval, 'white') - winChance(second.eval, 'white') >= WIN_CHANCE_GAP
+  )
 }
 
 // A second line this far ahead also wins: 500 is where verdictOf
@@ -116,10 +137,9 @@ export function secondAlsoWins(lines: SearchResult[], maxSolutionMoves: number):
 // something the player can check on the board.
 export const QUIET_GAP_CP = 300
 
-// What a player can see in the best move: it takes, checks or promotes, its
-// line holds a named pattern (motifs.ts), it attacks something that was not
-// loose before or saves something that was, or it changes a feature the
-// explanation can name (features.ts)
+// What a player can see in the best move: it takes, checks, mates or promotes,
+// its line holds a named pattern (motifs.ts), or it attacks a newly loose
+// enemy piece or saves one of your own.
 export function hasPoint(fen: string, pv: string[]): boolean {
   const line = uciLine(fen, pv)?.replay
   const before = fromFen(fen)
@@ -134,7 +154,7 @@ export function hasPoint(fen: string, pv: string[]): boolean {
   if (squares(after, them).some(sq => !wasLoose.includes(sq))) return true
   const stillLoose = squares(after, m.color)
   if (squares(before, m.color).some(sq => !stillLoose.includes(sq))) return true
-  return !!featureBlock(fen, m.fenAfter, 'best')?.deltas.length
+  return false
 }
 
 function detectedThemes(fen: string, pv: string[]): string[] | undefined {
@@ -158,14 +178,12 @@ export async function generatePuzzles(game: Game, engine: Engine, opts: Generate
   for (const c of findCandidates(game, opts.swingThresholdCp)) {
     const lines = await engine.searchLines(c.fen, opts.depth, 2)
     if (lines.length < 2) continue
-    if (!isUnique(lines, opts.marginCp)) {
-      const hold = await holdPuzzle(game, c, engine, opts)
-      if (hold) puzzles.push(hold)
-      continue
-    }
+    if (!isUnique(lines, opts.marginCp)) continue
     if (secondAlsoWins(lines, opts.maxSolutionMoves)) continue
     const best = lines[0]
-    if (gapCp(lines) < QUIET_GAP_CP && !hasPoint(c.fen, best.pv)) continue
+    if (!isPlayableOutcome(best)) continue
+    const concrete = hasPoint(c.fen, best.pv)
+    if (!concrete && (gapCp(lines) < QUIET_GAP_CP || winChance(best.eval, 'white') - winChance(lines[1].eval, 'white') < QUIET_WIN_GAP)) continue
     // Engine now likes the played move: not a mistake at depth. Compared as
     // SAN because castling is e1h1 in chessops and e1g1 from Stockfish.
     if (sanOf(c.fen, best.pv[0]) === sanOf(c.fen, c.played)) continue
@@ -175,7 +193,8 @@ export async function generatePuzzles(game: Game, engine: Engine, opts: Generate
     if (prevMove && best.pv[0].slice(2, 4) === prevMove.uci.slice(2, 4) && prevMove.san.includes('x')) continue
 
     const maiaP = await opts.findable?.(game, c.ply, [best.pv[0]])
-    if (maiaP !== undefined && maiaP < MAIA_MIN_P) continue
+    const minFindable = concrete ? MAIA_MIN_P : QUIET_MAIA_MIN_P
+    if (maiaP !== undefined && maiaP < minFindable) continue
 
     const solution = await extendSolution(c.fen, best, engine, opts)
     // Over the band cap, this is replay material, not a puzzle
@@ -202,43 +221,6 @@ export async function generatePuzzles(game: Game, engine: Engine, opts: Generate
   return puzzles
 }
 
-// A hang often has two or three moves that save it, so it can't be a
-// one-answer puzzle, yet it's exactly what a beginner needs to practise.
-// Such a position becomes a "hold" puzzle when 2 or 3 moves stay within the
-// band margin of the best one and the played move isn't among them; any of
-// them solves it. More than 3 means almost anything works: not a puzzle.
-export const MAX_HOLDING_MOVES = 3
-
-async function holdPuzzle(game: Game, c: Candidate, engine: Engine, opts: GenerateOptions): Promise<Puzzle | undefined> {
-  const lines = await engine.searchLines(c.fen, opts.depth, MAX_HOLDING_MOVES + 1)
-  const best = lines[0]
-  if (!best?.pv[0] || isMate(best)) return undefined
-  const toCp = (r: SearchResult) => povCp(r.eval, 'white')
-  const holding = lines.filter(l => l.pv[0] && toCp(best) - toCp(l) < opts.marginCp).map(l => l.pv[0])
-  if (holding.length < 2 || holding.length > MAX_HOLDING_MOVES) return undefined
-  const played = sanOf(c.fen, c.played)
-  if (holding.some(uci => sanOf(c.fen, uci) === played)) return undefined
-  const maiaP = await opts.findable?.(game, c.ply, holding)
-  if (maiaP !== undefined && maiaP < MAIA_MIN_P) return undefined
-  const themes = detectedThemes(c.fen, best.pv)
-  return {
-    id: `${game.id}:${c.ply}`,
-    gameId: game.id,
-    ply: c.ply,
-    fen: c.fen,
-    played: c.played,
-    solution: [best.pv[0]],
-    alternatives: holding,
-    solutionLen: 1,
-    type: 'hang',
-    tag: c.before < 0 ? 'defensive' : 'hang',
-    swingCp: c.swingCp,
-    ...(themes ? { themes } : {}),
-    ...(maiaP !== undefined ? { maiaP } : {}),
-    card: createEmptyCard(),
-  }
-}
-
 // Follow the forced line: keep adding player moves while each one is still
 // unique, up to maxSolutionMoves, or until mate.
 async function extendSolution(fen: string, best: SearchResult, engine: Engine, opts: GenerateOptions): Promise<string[]> {
@@ -255,7 +237,8 @@ async function extendSolution(fen: string, best: SearchResult, engine: Engine, o
     pos.play(parseUci(reply)!)
     const next = await engine.searchLines(makeFen(pos.toSetup()), opts.depth, 2)
     if (!next.length) break
-    const unique = next.length === 1 || (isUnique(next, opts.marginCp) && !secondAlsoWins(next, opts.maxSolutionMoves))
+    const unique =
+      next.length === 1 || (isUnique(next, opts.marginCp) && !secondAlsoWins(next, opts.maxSolutionMoves) && isPlayableOutcome(next[0]))
     if (!unique) break
     solution.push(reply, next[0].pv[0])
     pos.play(parseUci(next[0].pv[0])!)

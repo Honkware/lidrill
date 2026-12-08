@@ -46,8 +46,8 @@ export function interleave(puzzles: Puzzle[]): Puzzle[] {
 // The day's queue: recent puzzles (last 14 days) first, then shortest
 // solutions and, at the same length, the one Maia finds likelier; at least
 // 60% from the player's most common leak label and at least 30% multi-move
-// tactics when available; Lichess puzzles fill at most 30% and are
-// interleaved into the set.
+// tactics when available; Lichess puzzles keep a 30% cap when own-game
+// puzzles fill the rest, backfill short queues, and are interleaved.
 export function buildQueue(due: Puzzle[], all: Puzzle[], lastReviewAt: number | undefined, now: Date, limit?: number): DayQueue {
   const recovery = lastReviewAt !== undefined && +now - lastReviewAt > 2 * 24 * 3600 * 1000
   const baseCap = recovery ? RECOVERY_CAP : DAILY_CAP
@@ -91,7 +91,7 @@ export function buildQueue(due: Puzzle[], all: Puzzle[], lastReviewAt: number | 
     multiCount++
   }
 
-  const ext = external.slice(0, Math.min(maxExternal, cap - chosen.length))
+  const ext = external.slice(0, Math.min(external.length, cap - chosen.length))
   return { puzzles: interleave([...chosen.sort(byOrder), ...ext]), recovery, topLeak }
 }
 

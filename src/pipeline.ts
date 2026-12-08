@@ -145,7 +145,7 @@ async function addPractice(games: Game[]): Promise<void> {
   await addMissing(db.practice, games.flatMap(findPractice))
 }
 
-const genOptsFor = (profile: Profile) => ({ swingThresholdCp: profile.swingThresholdCp, marginCp: profile.marginCp, depth: 16, maxSolutionMoves: 3, band: profile.band, findable: maiaFindable() })
+const genOptsFor = (profile: Profile) => ({ swingThresholdCp: profile.swingThresholdCp, marginCp: profile.marginCp, depth: 18, maxSolutionMoves: 3, band: profile.band, findable: maiaFindable() })
 
 // Analyzes every game that has no evals yet and makes its puzzles, journal
 // entry and drill positions. Run by a sync after the fetch, and on its own
@@ -197,6 +197,8 @@ export async function syncAndAnalyze(
   // A buried one keeps its row, or a later band could make it again.
   const plyCap = SOLUTION_PLIES_CAP[profile.band]
   await db.puzzles.filter(p => p.source === 'own' && p.solution.length > plyCap && inDeck(p)).delete()
+  // Drop unreviewed multi-answer hold puzzles replaced by single-answer generation
+  await db.puzzles.filter(p => p.source !== 'lichess' && !!p.alternatives?.length && p.card.reps === 0 && inDeck(p)).delete()
   await analyzePending(profile, accounts.lichessToken, onProgress, signal)
   const genOpts = genOptsFor(profile)
 
@@ -235,6 +237,7 @@ function notifyExplaining(active: boolean) {
     try {
       cb(active)
     } catch (e) {
+      // ignore: one failing listener must not skip the remaining subscribers
       console.warn(e)
     }
   }

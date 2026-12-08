@@ -15,15 +15,16 @@ import { norm } from '../openings/repertoire'
 // whether someone a class stronger plays it
 export const FIND_EDGE = 300
 
-// Under 1 in 100 at that level the move is the engine's, not a person's.
-// TODO: tune on stored probabilities once puzzles carry them; 0.01 is a
-// starting cut, not a measured one
-export const MAIA_MIN_P = 0.01
+// Under 4 in 100 at that level the move is the engine's, not a person's.
+export const MAIA_MIN_P = 0.04
+
+// Quiet best moves with no visible tactical hook need a stronger human prior
+export const QUIET_MAIA_MIN_P = 0.08
 
 export const findLevel = (rating: number) => clampLevel(rating + FIND_EDGE)
 
-// The summed probability of the accepted first moves (one for an ordinary
-// puzzle, two or three for a hold), or undefined when Maia can't be asked
+// The summed probability of the accepted first moves, or undefined when Maia
+// can't be asked
 export type Findable = (game: Game, ply: number, accepted: string[]) => Promise<number | undefined>
 
 // After one failed request nothing more is asked for the rest of the run:
