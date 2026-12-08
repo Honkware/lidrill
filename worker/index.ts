@@ -7,9 +7,8 @@ import { narrate, type Narration } from '../src/server/narrate'
 import { openRouter } from '../src/server/openrouter'
 import { workersAi, type WorkersAiBinding } from '../src/server/workersAi'
 import { reconcileWithLine } from '../src/server/consistency'
-import { BANDS, buildPacket, membershipOf, packetHash, packetProblems, solvingRefOf, stampTier, validPacket, validReport, type Packet } from '../src/server/packet'
+import { BANDS, buildPacket, membershipOf, packetHash, packetProblems, stampTier, validPacket, validReport, type Packet } from '../src/server/packet'
 import { buildPonderPriors, clampPonderElo, masterEloFor, type PolicyMap, type PonderPriors } from '../src/server/ponderPriors'
-import { templateFloor } from '../src/server/floor'
 import type { Slot } from '../src/server/render'
 import { sha256Hex } from '../src/server/sha256'
 import { SYNC_KEY } from '../src/sync/key'
@@ -239,24 +238,19 @@ async function narrateAndCache(
 
   const priors = await fetchPonderPriors(pkt, userElo, env, ctx)
   const caller = env.AI ? workersAi(env.AI, env.AI_MODEL) : env.OPENROUTER_API_KEY ? openRouter(env.OPENROUTER_API_KEY, 12_000, undefined, true) : undefined
-  const frame = {
-    membership: solve.membership,
-    solvingRef: solvingRefOf(solved, pkt),
+  if (problems.length) {
+    logPath('floor', 0, 0, `${detail} reason=${JSON.stringify(`packet self-check: ${problems[0]}`)}`)
+    return json({ error: `That position can't be explained (${problems[0]}).` }, 422)
   }
-  const floorOnly = (reason: string) => ({
-    slots: templateFloor(pkt, frame, priors),
-    source: 'floor' as const,
-    reason,
-    calls: 0,
-    cost: 0,
-    models: [] as string[],
-    path: 'floor' as const,
-  })
-  const n = problems.length
-    ? floorOnly(`packet self-check: ${problems[0]}`)
-    : caller
-      ? await narrate(pkt, caller, solve, { ponder: priors })
-      : floorOnly('no explanation model configured')
+  if (!caller) {
+    logPath('floor', 0, 0, `${detail} reason="no explanation model configured"`)
+    return json({ error: "Explanations aren't available right now." }, 503)
+  }
+  const n = await narrate(pkt, caller, solve, { ponder: priors })
+  if (n.source !== 'model') {
+    logPath(n.path, n.calls, n.cost, n.reason ? `${detail} reason=${JSON.stringify(n.reason)}` : detail)
+    return json({ error: "Couldn't generate an explanation right now. Try again." }, 502)
+  }
   const a: Answer = {
     slots: n.slots,
     packet: pkt,
@@ -267,8 +261,7 @@ async function narrateAndCache(
     ...(priors ? { ponder: priors } : {}),
   }
   keep(a)
-  // A floor is not stored: the next ask may get a draft that passes
-  if (n.source === 'model') ctx.waitUntil(env.PACKETS.put(storeKey, JSON.stringify(a), { expirationTtl: PACKET_TTL }))
+  ctx.waitUntil(env.PACKETS.put(storeKey, JSON.stringify(a), { expirationTtl: PACKET_TTL }))
   logPath(n.path, n.calls, n.cost, n.reason ? `${detail} reason=${JSON.stringify(n.reason)}` : detail)
   return answered(a, n.path, n.calls, n.cost)
 }

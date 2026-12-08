@@ -185,8 +185,8 @@ export interface SolveInput {
 }
 
 function narrateRefusal(p: Packet): string | undefined {
-  if (p.meta.certification.status !== 'certified') {
-    return `not certified: ${p.meta.certification.refusals.join('; ')}`
+  if (!p.best?.san || !p.best.pv.length) {
+    return 'packet has no best move line'
   }
   return undefined
 }

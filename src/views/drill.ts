@@ -278,7 +278,12 @@ function whyPart(d: Drill): VNode | null {
     const [done, total] = w.progress ?? [0, 0]
     return el('p', 'mt-3 text-sm text-dim', total ? `Checking with Stockfish, ${done} of ${total}...` : 'Explaining...')
   }
-  if (w.error && !w.slots) return errorLine(w.error, 'mt-3')
+  if (w.error && !w.slots) {
+    return el('div', 'mt-3 flex flex-wrap items-center gap-3', [
+      errorLine(w.error),
+      el('button', btnClass('plain', 'sm'), { attrs: { type: 'button' }, on: { click: () => d.retryWhy() } }, 'Try again'),
+    ])
+  }
   const slot = (name: string) => w.slots?.find(s => s.slot === name)?.segments ?? []
   const whatHappened = slot('whatHappened')
   const why = slot('why')
@@ -297,7 +302,6 @@ function whyPart(d: Drill): VNode | null {
     w.ponderLine?.length ? el('p', 'text-xs leading-relaxed tabular-nums text-dim', linked(d, w.ponderLine)) : null,
     patternNode,
     nextTime.length ? el('p', 'text-xs text-dim', [el('span', 'font-medium', 'Next time: '), ...linked(d, nextTime)]) : null,
-    w.refining ? el('p', 'text-xs text-dim', 'Refining...') : null,
     // A sample's text is written by hand, so there is nothing to report
     d.canFlagWhy
       ? d.whyFlagged

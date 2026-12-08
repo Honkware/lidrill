@@ -476,7 +476,7 @@ describe('narrator pipeline', () => {
     expect(fastFail.reason).toMatch(/draft failed/)
   })
 
-  it('canNarrate permits all certified packets including quiet positions and uncertified threats, and refuses uncertified packets', () => {
+  it('canNarrate permits all valid packets including quiet positions, uncertified threats, and partial-depth searches', () => {
     expect(canNarrate(p)).toBe(true)
     expect(canNarrate(packetOf(legalReport()))).toBe(true)
 
@@ -496,7 +496,7 @@ describe('narrator pipeline', () => {
     expect(canNarrate(quiet)).toBe(true)
 
     const shallow = packetOf(forkReport({ best: forkReport().best.map(r => ({ ...r, depth: 18 })) }))
-    expect(canNarrate(shallow)).toBe(false)
+    expect(canNarrate(shallow)).toBe(true)
   })
 
   it('stops at the budget cap and serves the floor', async () => {

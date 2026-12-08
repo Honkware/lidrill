@@ -103,15 +103,16 @@ describe('explain', () => {
       const report = validReport(body)!
       const built = buildPacket(report)
       if (!built.ok) throw new Error(built.error)
-      return new Response(JSON.stringify({ slots: templateFloor(built.packet), packet: built.packet, source: 'floor', version: EXPLAIN_VERSION }))
+      return new Response(JSON.stringify({ slots: templateFloor(built.packet), packet: built.packet, source: 'model', version: EXPLAIN_VERSION }))
     })
     const e = await explain(puzzle, [fakeEngine()], { band: 'club' })
-    expect(e.floor).toBe(true)
+    expect(e.floor).toBe(false)
     expect(sent[1].headers!['x-lidrill-proof']).toMatch(/^abc\.\d+\.4\.s\.\d+$/)
     const row = await db.explanations.get(rowId(puzzle.id))
     expect(row?.slots.map(s => s.slot)).toEqual(['why', 'pattern', 'nextTime'])
     expect(isCurrent(row, 'club')).toBe(true)
     expect(isCurrent(row, 'advanced')).toBe(false) // another band asks again
+    expect(isCurrent({ ...row!, floor: true }, 'club')).toBe(false) // stale floor rows re-fetch
     sent.length = 0
     await explain(puzzle, [fakeEngine()], { band: 'club' })
     expect(sent).toEqual([])
@@ -143,12 +144,12 @@ describe('explain', () => {
       const body = JSON.parse(init!.body!)
       if (body.v === 2) {
         slimBodies.push(body)
-        return new Response(JSON.stringify({ slots: templateFloor(packet), packet, source: 'floor', version: EXPLAIN_VERSION }))
+        return new Response(JSON.stringify({ slots: templateFloor(packet), packet, source: 'model', version: EXPLAIN_VERSION }))
       }
       throw new Error('legacy path should not run on a hit')
     })
     const e = await explain(puzzle, [fakeEngine(engineCalls)], { band: 'club' })
-    expect(e.floor).toBe(true)
+    expect(e.floor).toBe(false)
     expect(engineCalls).toEqual([]) // the engine never ran
     expect(slimBodies).toEqual([{ v: 2, packetHash: expect.stringMatching(/^sha256:[0-9a-f]{64}$/), band: 'club' }])
     const row = await db.explanations.get(rowId(puzzle.id))
@@ -171,10 +172,10 @@ describe('explain', () => {
       const report = validReport(body)!
       const built = buildPacket(report)
       if (!built.ok) throw new Error(built.error)
-      return new Response(JSON.stringify({ slots: templateFloor(built.packet), packet: built.packet, source: 'floor', version: EXPLAIN_VERSION }))
+      return new Response(JSON.stringify({ slots: templateFloor(built.packet), packet: built.packet, source: 'model', version: EXPLAIN_VERSION }))
     })
     const e = await explain(puzzle, [fakeEngine(engineCalls)], { band: 'club' })
-    expect(e.floor).toBe(true)
+    expect(e.floor).toBe(false)
     expect(engineCalls.length).toBeGreaterThan(0) // the fallback ran the engine
     expect(uploads).toEqual([])
     expect((await db.explanations.get(rowId(puzzle.id)))?.certTier).toBe('client-lite')
@@ -188,19 +189,19 @@ describe('explain', () => {
       const report = validReport(body)!
       const built = buildPacket(report)
       if (!built.ok) throw new Error(built.error)
-      return new Response(JSON.stringify({ slots: templateFloor(built.packet), packet: built.packet, source: 'floor', version: EXPLAIN_VERSION }))
+      return new Response(JSON.stringify({ slots: templateFloor(built.packet), packet: built.packet, source: 'model', version: EXPLAIN_VERSION }))
     })
     const e = await explain(puzzle, [fakeEngine()], { band: 'club' })
-    expect(e.floor).toBe(true)
+    expect(e.floor).toBe(false)
     expect((await db.explanations.get(rowId(puzzle.id)))?.certTier).toBe('client-lite')
   })
 
-  it('fires onFloor immediately before /api/explain resolves and upgrades on model response', async () => {
+  it('fires onPacket immediately before /api/explain resolves so board arrows paint without flashing template text', async () => {
     let releaseExplain!: () => void
     const explainGate = new Promise<void>(r => {
       releaseExplain = r
     })
-    const floors: { floor: boolean; slots: string[] }[] = []
+    const packets: string[] = []
     vi.stubGlobal('fetch', async (url: string, init?: { body?: string }) => {
       if (url === '/api/challenge') return new Response(JSON.stringify({ nonce: 'abc', exp: Date.now() + 60000, bits: 4, sig: 's' }))
       const body = JSON.parse(init!.body!)
@@ -212,19 +213,18 @@ describe('explain', () => {
       return new Response(JSON.stringify({ slots: templateFloor(built.packet), packet: built.packet, source: 'model', version: EXPLAIN_VERSION }))
     })
 
-    const pending = explain(puzzle, [fakeEngine()], { band: 'club' }, undefined, undefined, undefined, r => {
-      floors.push({ floor: r.floor, slots: r.slots.map(s => s.slot) })
+    const pending = explain(puzzle, [fakeEngine()], { band: 'club' }, undefined, undefined, undefined, pkt => {
+      packets.push(pkt.best.san)
     })
-    await vi.waitFor(() => expect(floors).toHaveLength(1))
-    expect(floors[0]).toEqual({ floor: true, slots: ['why', 'pattern', 'nextTime'] })
+    await vi.waitFor(() => expect(packets).toEqual(['Nc7+']))
 
     releaseExplain()
     const final = await pending
     expect(final.floor).toBe(false)
   })
 
-  it('returns the local floor result gracefully when /api/explain fails after onFloor', async () => {
-    const floors: boolean[] = []
+  it('throws a clean error when /api/explain fails instead of silently returning template prose', async () => {
+    const packets: string[] = []
     vi.stubGlobal('fetch', async (url: string, init?: { body?: string }) => {
       if (url === '/api/challenge') return new Response(JSON.stringify({ nonce: 'abc', exp: Date.now() + 60000, bits: 4, sig: 's' }))
       const body = JSON.parse(init!.body!)
@@ -232,10 +232,8 @@ describe('explain', () => {
       return new Response(JSON.stringify({ error: 'server busy' }), { status: 503 })
     })
 
-    const res = await explain(puzzle, [fakeEngine()], { band: 'club' }, undefined, undefined, undefined, r => floors.push(r.floor))
-    expect(floors).toEqual([true])
-    expect(res.floor).toBe(true)
-    expect(res.slots.map(s => s.slot)).toEqual(['why', 'pattern', 'nextTime'])
+    await expect(explain(puzzle, [fakeEngine()], { band: 'club' }, undefined, undefined, undefined, pkt => packets.push(pkt.best.san))).rejects.toThrow('server busy')
+    expect(packets).toEqual(['Nc7+'])
   })
 
   it('skips explainSlim when tried is set or certs are already cached, and never calls /api/packet', async () => {
@@ -263,11 +261,15 @@ describe('explain', () => {
     expect(requests.filter(r => r.url === '/api/explain')).toHaveLength(1)
   })
 
-  it('skips /api/explain completely when the packet cannot be narrated', async () => {
+  it('still calls /api/explain when Stockfish stops at partial depth 18', async () => {
     const fetched: string[] = []
-    vi.stubGlobal('fetch', async (url: string) => {
+    vi.stubGlobal('fetch', async (url: string, init?: { body?: string }) => {
       fetched.push(url)
-      return new Response(JSON.stringify({ error: 'unexpected' }), { status: 500 })
+      if (url === '/api/challenge') return new Response(JSON.stringify({ nonce: 'abc', exp: Date.now() + 60000, bits: 4, sig: 's' }))
+      const body = JSON.parse(init!.body!)
+      const built = buildPacket(validReport(body)!)
+      if (!built.ok) throw new Error(built.error)
+      return new Response(JSON.stringify({ slots: templateFloor(built.packet), packet: built.packet, source: 'model', version: EXPLAIN_VERSION }))
     })
     const shallowEngine = {
       certify: async (f: string, o: CertifyOptions) => {
@@ -275,14 +277,9 @@ describe('explain', () => {
         return { ...res, depth: 18 }
       },
     } as unknown as Engine
-    const floors: boolean[] = []
-    const res = await explain(puzzle, [shallowEngine], { band: 'club' }, 'd5f6', undefined, undefined, r => floors.push(r.floor))
-    expect(floors).toEqual([true])
-    expect(res.floor).toBe(true)
-    expect(fetched).toEqual([])
-    const row = await db.explanations.get(rowId(puzzle.id, 'd5f6'))
-    expect(row?.floor).toBe(true)
-    expect(isCurrent(row, 'club')).toBe(true)
+    const res = await explain(puzzle, [shallowEngine], { band: 'club' }, 'd5f6')
+    expect(res.floor).toBe(false)
+    expect(fetched).toContain('/api/explain')
   })
 
   it('contextFor derives userElo from game rating, profile rapid -> classical -> blitz fallback, and band default', async () => {
@@ -348,9 +345,9 @@ describe('explain', () => {
     expect(isCurrent(row, 'club', 1650)).toBe(false)
   })
 
-  it('forwards userElo on v1 POST, keeps onFloor ponder undefined, and re-fetches when userElo changes', async () => {
+  it('forwards userElo on v1 POST, emits onPacket immediately, and re-fetches when userElo changes', async () => {
     const sentElos: number[] = []
-    const floors: { floor: boolean; ponder?: PonderPriors }[] = []
+    const packets: string[] = []
     vi.stubGlobal('fetch', async (url: string, init?: { body?: string }) => {
       if (url === '/api/challenge') return new Response(JSON.stringify({ nonce: 'abc', exp: Date.now() + 60000, bits: 4, sig: 's' }))
       const body = JSON.parse(init!.body!) as EngineReport & { v?: number; userElo?: number }
@@ -362,10 +359,10 @@ describe('explain', () => {
       return new Response(JSON.stringify({ slots: templateFloor(built.packet, undefined, ponder), packet: built.packet, ponder, source: 'model', version: EXPLAIN_VERSION }))
     })
 
-    const first = await explain(puzzle, [fakeEngine()], { band: 'club', userElo: 1450 }, undefined, undefined, undefined, r =>
-      floors.push({ floor: r.floor, ponder: r.ponder }),
+    const first = await explain(puzzle, [fakeEngine()], { band: 'club', userElo: 1450 }, undefined, undefined, undefined, pkt =>
+      packets.push(pkt.best.san),
     )
-    expect(floors).toEqual([{ floor: true, ponder: undefined }])
+    expect(packets).toEqual(['Nc7+'])
     expect(sentElos).toEqual([1450])
     expect(first.ponder?.userElo).toBe(1450)
 

@@ -159,7 +159,6 @@ export class Drill {
   showWhy = false
   why?: {
     loading?: boolean
-    refining?: boolean
     progress?: [number, number]
     slots?: { slot: SlotName; segments: Segment[] }[]
     ponderLine?: Segment[]
@@ -803,7 +802,7 @@ export class Drill {
     this.redraw()
   }
 
-  private formatWhy(r: ExplainResult, refining = false): NonNullable<Drill['why']> {
+  private formatWhy(r: ExplainResult): NonNullable<Drill['why']> {
     const packet = this.opts.consistency?.(r.packet) ?? r.packet
     const frame: FrameContext = {
       membership: membershipOf(this.solvedMove, packet),
@@ -819,13 +818,18 @@ export class Drill {
       ...(ponderLine?.length ? { ponderLine } : {}),
       ...(motif ? { motif } : {}),
       floor: r.floor,
-      ...(refining ? { refining: true } : {}),
     }
+  }
+
+  retryWhy() {
+    if (this.state !== 'view') return
+    this.why = undefined
+    void this.explain()
   }
 
   // A short worded explanation built from the engine lines
   private async explain() {
-    if (this.state !== 'view' || this.why?.loading || this.why?.refining || this.why?.slots) return
+    if (this.state !== 'view' || this.why?.loading || this.why?.slots) return
     if (this.opts.note) {
       this.why = { slots: [{ slot: 'why', segments: [{ text: this.opts.note }] }] }
       return this.redraw()
@@ -838,11 +842,11 @@ export class Drill {
       const pipeline = await import('./pipeline')
       if (this.destroyed) return
       const engines = this.opts.certEngines ?? pipeline.getCertEngines()
-      const onFloor = (r: ExplainResult) => {
+      const onPacket = (packet: Packet) => {
         if (this.destroyed) return
-        this.stored = { ...this.stored, packet: r.packet }
+        this.stored = { ...this.stored, packet }
         this.syncShapes()
-        this.why = this.formatWhy(r, true)
+        if (this.why?.loading) this.why = { loading: true }
         this.redraw()
       }
       const e = await pipeline.whileExplaining(() =>
@@ -857,21 +861,17 @@ export class Drill {
             this.redraw()
           },
           this.solvedMove,
-          onFloor,
+          onPacket,
         ),
       )
       if (this.destroyed) return
       // The packet may certify a threat the stored runs could not show
       this.stored = { ...this.stored, packet: e.packet }
       this.syncShapes()
-      this.why = this.formatWhy(e, false)
+      this.why = this.formatWhy(e)
     } catch (e) {
       if (this.destroyed) return
-      if (this.why?.slots) {
-        this.why = { ...this.why, refining: false }
-      } else {
-        this.why = { error: (e as Error).message }
-      }
+      this.why = { error: (e as Error).message }
     }
     if (this.destroyed) return
     this.redraw()
