@@ -1,7 +1,7 @@
 import type { Progress } from './analysis/queue'
 import { finishSignIn, signOut, startSignIn } from './auth'
 import { deleteAllData, exportData, importData, sameUser } from './backup'
-import { db, type Auth, type Game, type JournalEntry, type MaiaSpeed, type Opening, type OpeningCard, type Practice, type PracticeKind, type Profile } from './db'
+import { db, type Auth, type Game, type JournalEntry, type MaiaSpeed, type Opening, type OpeningCard, type Practice, type PracticeKind, type Profile, type Puzzle } from './db'
 import { Drill, SessionReview, type Outcome } from './drill'
 import { GameView } from './gameview'
 import { drillAction, isTypingTarget } from './keys'
@@ -21,7 +21,7 @@ import { clearLearn, LearnRun, learnSet, readLearn } from './openings/learn'
 import { OpeningSession } from './openings/session'
 import { SparRun } from './openings/spar'
 import { buildTree, coverage, gameCards, unlearned, wentWrong, type Recommend, type TreeNode } from './openings/tree'
-import { analyzePending, forgetLichessAccount, getEngine, precertifyDue, saveProfile, syncAndAnalyze, warmEngine } from './pipeline'
+import { analyzePending, forgetLichessAccount, getEngine, precertifyDue, prefetchPuzzles, saveProfile, syncAndAnalyze, warmEngine } from './pipeline'
 import { clearGame, clockOf, PlayRun, readChoices, readGame, rematch, writeChoices, type Choices } from './play'
 import { nextOpen, PRACTICE_CAP, practiceDoneToday, PracticeRun } from './practice'
 import { Replay } from './replay'
@@ -935,6 +935,16 @@ export class Ctrl {
           setTimeout(() => this.drill === drill && this.next(), 700)
       },
     })
+    if (!sample) {
+      prefetchPuzzles([puzzle])
+      const upcomingIds = this.queue.slice(0, 2).filter(q => !q.startsWith('sample:'))
+      if (upcomingIds.length) {
+        void db.puzzles.bulkGet(upcomingIds).then(rows => {
+          if (this.drill?.puzzle.id !== puzzle.id) return
+          prefetchPuzzles([puzzle, ...rows.filter((r): r is Puzzle => !!r)])
+        })
+      }
+    }
   }
 
   // Takes the live puzzle out of the deck for good and moves on. One not

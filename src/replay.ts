@@ -9,6 +9,7 @@ import { checkColor } from './checkColor'
 import { Drill } from './drill'
 import { db, queueSyncRow, type Game, type Puzzle } from './db'
 import { lineEvalCp, reconcileWithLine } from './server/consistency'
+import { prefetchPuzzles } from './pipeline'
 import { scoreSound, sound } from './sound'
 
 export type ReplayState = 'playing' | 'stop' | 'between' | 'done'
@@ -62,6 +63,7 @@ export class Replay {
       movable: { color: undefined },
       premovable: { enabled: false },
     })
+    if (this.stops.length) prefetchPuzzles(this.stops.slice(0, 3))
     this.schedule()
   }
 
@@ -128,6 +130,7 @@ export class Replay {
   private arrive() {
     if (this.atStop()) {
       this.state = 'stop'
+      prefetchPuzzles(this.stops.slice(this.stopIndex, this.stopIndex + 3))
       const drill = new Drill(this.current!, this.redraw, {
         // Stops are reviews like any other: the scheduler counts them
         record: true,

@@ -131,7 +131,7 @@ describe('packet', () => {
   })
 
   it('refuses rather than guesses', () => {
-    const shallow = packetOf(forkReport({ best: forkReport().best.map(r => ({ ...r, depth: 18 })) }))
+    const shallow = packetOf(forkReport({ best: forkReport().best.map(r => ({ ...r, depth: 12 })) }))
     expect(shallow.meta.certification.status).toBe('refused')
     const flip = packetOf(forkReport({ best: [forkReport().best[0], run([{ pv: ['e1e2'], eval: cp(500) }, { pv: ['d5c7'], eval: cp(480) }])] }))
     expect(flip.meta.certification.refusals).toContain('best move differs between runs')
@@ -495,7 +495,7 @@ describe('narrator pipeline', () => {
     expect(quiet.didactic.motif).toBe('none')
     expect(canNarrate(quiet)).toBe(true)
 
-    const shallow = packetOf(forkReport({ best: forkReport().best.map(r => ({ ...r, depth: 18 })) }))
+    const shallow = packetOf(forkReport({ best: forkReport().best.map(r => ({ ...r, depth: 12 })) }))
     expect(canNarrate(shallow)).toBe(true)
   })
 

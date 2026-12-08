@@ -60,6 +60,7 @@ export interface CertifyOptions {
   multipv: number
   clearHash: boolean
   timeoutMs?: number
+  signal?: AbortSignal
 }
 
 type LineEval = { type: 'cp' | 'mate'; value: number }
@@ -158,27 +159,40 @@ export class Engine {
   }
 
   certify(fen: string, o: CertifyOptions): Promise<CertifiedRun> {
+    const emptyRun = (): CertifiedRun => ({ lines: [], depth: 0, nodes: 0, capped: true })
     const run = () =>
       new Promise<CertifiedRun>((resolve, reject) => {
         if (this.exhausted) return reject(new EngineStalled(`Stockfish worker exhausted restarts on ${fen}`))
+        if (o.signal?.aborted) return resolve(emptyRun())
         const lines: CertifiedRun['lines'] = []
         let depth = 0
         let nodes = 0
         const byDepth = new Map<number, { pv: string[]; eval: LineEval }>()
+        const onAbort = () => this.stop()
+        const cleanup = () => {
+          clearTimeout(timer)
+          o.signal?.removeEventListener('abort', onAbort)
+        }
         const timer = setTimeout(() => {
+          cleanup()
           this.listener = () => {}
           this.restart()
           reject(new EngineStalled(`Stockfish stopped answering on ${fen}`))
         }, o.timeoutMs ?? 120_000)
         this.failed = () => {
-          clearTimeout(timer)
+          cleanup()
           this.listener = () => {}
           reject(new EngineStalled(`Stockfish crashed on ${fen}`))
         }
         const go = () => {
+          if (o.signal?.aborted) {
+            cleanup()
+            this.listener = () => {}
+            return resolve(emptyRun())
+          }
           this.listener = line => {
             if (line.startsWith('bestmove')) {
-              clearTimeout(timer)
+              cleanup()
               const earlier = byDepth.get(depth - 2)
               return resolve({ lines: lines.filter(Boolean), depth, nodes, capped: depth < o.depth, check: earlier && { depth: depth - 2, ...earlier } })
             }
@@ -193,6 +207,7 @@ export class Engine {
             // A bound (lowerbound/upperbound) is a search still in progress
             if (parsed.multipv === 1 && !/ (lower|upper)bound /.test(line)) byDepth.set(parsed.depth, entry)
           }
+          o.signal?.addEventListener('abort', onAbort, { once: true })
           this.uci.send(`setoption name MultiPV value ${o.multipv}`)
           this.uci.send(`position fen ${fen}`)
           this.uci.send(`go depth ${o.depth} nodes ${o.nodes}${o.movetime ? ` movetime ${o.movetime}` : ''}`)

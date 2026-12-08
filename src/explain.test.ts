@@ -2,8 +2,8 @@ import { createEmptyCard } from 'ts-fsrs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CertifyOptions, Engine } from './analysis/engine'
 import { db, type Game, type Puzzle } from './db'
-import { certifyReport, contextFor, explain, EXPLAIN_VERSION, isCurrent, kindOf, rowId, uploadPacket } from './explain'
-import { buildPacket, REPORT_SCHEMA, validReport, type EngineReport } from './server/packet'
+import { certifyReport, contextFor, explain, EXPLAIN_VERSION, isCurrent, kindOf, precertify, precertifyTried, rowId, uploadPacket } from './explain'
+import { buildPacket, CERT, REPORT_SCHEMA, validReport, type EngineReport } from './server/packet'
 import { clampPonderElo, type PonderPriors } from './server/ponderPriors'
 import { templateFloor } from './server/floor'
 
@@ -67,7 +67,7 @@ describe('certification report', () => {
     const calls: [string, CertifyOptions][] = []
     const report = await certifyReport(puzzle, [fakeEngine(calls)], { band: 'club' }, undefined, [])
     expect(calls).toHaveLength(3) // answer, threat, game move
-    expect(calls.every(([, o]) => o.depth === 24 && o.movetime! > 0 && o.clearHash)).toBe(true)
+    expect(calls.every(([, o]) => o.depth === CERT.depth && o.movetime! > 0 && o.clearHash)).toBe(true)
     expect(calls.map(([, o]) => o.multipv)).toEqual([2, 3, 1])
     calls.length = 0
     await certifyReport(puzzle, [fakeEngine(calls)], { band: 'club' }, 'd5f6', [])
@@ -76,6 +76,77 @@ describe('certification report', () => {
     expect(ok).toBeTruthy()
     const built = buildPacket(ok!)
     expect(built.ok && built.packet.meta.certification.status).toBe('certified')
+  })
+
+  it('coalesces certifyReport onto an in-flight precertify without duplicating engine searches', async () => {
+    const calls: string[] = []
+    let releaseBest!: () => void
+    const bestGate = new Promise<void>(r => {
+      releaseBest = r
+    })
+    const slowEngine = {
+      certify: async (f: string, o: CertifyOptions) => {
+        calls.push(f)
+        if (f === fen) await bestGate
+        return fakeEngine().certify(f, o)
+      },
+    } as unknown as Engine
+
+    const pre = precertify(puzzle, [slowEngine])
+    await vi.waitFor(() => expect(calls).toEqual([fen]))
+
+    const steps: [number, number][] = []
+    const repPromise = certifyReport(puzzle, [slowEngine], { band: 'club' }, undefined, [], (done, total) => steps.push([done, total]))
+    releaseBest()
+
+    const [rep] = await Promise.all([repPromise, pre])
+    expect(calls).toHaveLength(3)
+    expect(steps[0]).toEqual([0, 3])
+    expect(steps.at(-1)).toEqual([3, 3])
+    expect(rep.best).toHaveLength(1)
+    expect(rep.threat).toHaveLength(1)
+    expect(rep.played?.runs).toHaveLength(1)
+  })
+
+  it('keeps finished jobs in db.certs when aborted mid-puzzle and skips them on retry', async () => {
+    const controller = new AbortController()
+    const calls: string[] = []
+    const gatedEngine = {
+      certify: async (f: string, o: CertifyOptions) => {
+        calls.push(f)
+        if (calls.length === 2) {
+          controller.abort()
+          return { lines: [], depth: 0, nodes: 0, capped: true }
+        }
+        return fakeEngine().certify(f, o)
+      },
+    } as unknown as Engine
+
+    await precertify(puzzle, [gatedEngine], controller.signal)
+    const partial = await db.certs.get(puzzle.id)
+    expect(Object.keys(partial?.runs ?? {})).toEqual(['best'])
+
+    const retryCalls: string[] = []
+    const rep = await certifyReport(puzzle, [fakeEngine(retryCalls as unknown as [string, CertifyOptions][])], { band: 'club' }, undefined, [])
+    expect(retryCalls).toHaveLength(2)
+    expect(rep.best).toHaveLength(1)
+    expect(rep.threat).toHaveLength(1)
+    expect(rep.played?.runs).toHaveLength(1)
+  })
+
+  it('precertifyTried caches wrong first tries so certifyReport needs zero new searches', async () => {
+    const calls: [string, CertifyOptions][] = []
+    await precertify(puzzle, [fakeEngine(calls)])
+    await precertifyTried(puzzle, 'd5f6', [fakeEngine(calls)])
+    expect(calls).toHaveLength(4)
+
+    calls.length = 0
+    const progress = vi.fn()
+    const rep = await certifyReport(puzzle, [fakeEngine(calls)], { band: 'club' }, 'd5f6', [], progress)
+    expect(calls).toHaveLength(0)
+    expect(progress).not.toHaveBeenCalled()
+    expect(rep.tried?.uci).toBe('d5f6')
+    expect(rep.tried?.runs).toHaveLength(1)
   })
 
   it('adds the wrong try, unless it is the game move or an answer', async () => {
@@ -261,7 +332,7 @@ describe('explain', () => {
     expect(requests.filter(r => r.url === '/api/explain')).toHaveLength(1)
   })
 
-  it('still calls /api/explain when Stockfish stops at partial depth 18', async () => {
+  it('still calls /api/explain when Stockfish stops at partial depth 12', async () => {
     const fetched: string[] = []
     vi.stubGlobal('fetch', async (url: string, init?: { body?: string }) => {
       fetched.push(url)
@@ -274,7 +345,7 @@ describe('explain', () => {
     const shallowEngine = {
       certify: async (f: string, o: CertifyOptions) => {
         const res = await fakeEngine().certify(f, o)
-        return { ...res, depth: 18 }
+        return { ...res, depth: 12 }
       },
     } as unknown as Engine
     const res = await explain(puzzle, [shallowEngine], { band: 'club' }, 'd5f6')

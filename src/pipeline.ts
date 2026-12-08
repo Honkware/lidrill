@@ -2,7 +2,7 @@ import { bookFor } from './analysis/book'
 import { Engine, workerEngine } from './analysis/engine'
 import { eachWithEngine, runQueue, type Progress } from './analysis/queue'
 import { shared } from './analysis/shared'
-import { addMissing, db, type Game, type Profile } from './db'
+import { addMissing, db, type Game, type Profile, type Puzzle } from './db'
 import { fetchAccount } from './lichess/api'
 import { failedPuzzles, fetchActivity, fetchDashboard, fetchThemePuzzles, snapshot, weakThemes } from './lichess/puzzles'
 import { journalFor, worst5Cutoff } from './metrics'
@@ -14,7 +14,7 @@ import { calibrate } from './report'
 import { SignInExpired } from './sync/lichess'
 import { sync } from './sync/sync'
 import { DAILY_CAP, dueQueue, inDeck, savePuzzles } from './train'
-import { precertify, uploadPacketFor } from './explain'
+import { hasBaseCerts, hasTriedCert, precertify, precertifyTried, uploadPacketFor } from './explain'
 
 export interface Accounts {
   lichessUser?: string
@@ -242,46 +242,237 @@ function notifyExplaining(active: boolean) {
     }
   }
 }
-let backgroundBusy = false
-let cutShort = false
-export async function whileExplaining<T>(f: () => Promise<T>): Promise<T> {
-  ++explaining
-  try {
-    if (explaining === 1) notifyExplaining(true)
-    // Don't make the player wait behind a background search: stop it (and
-    // throw its result away)
-    if (backgroundBusy) {
-      cutShort = true
-      for (const e of getCertEngines()) e.stop()
+
+export interface ExplainingOptions {
+  puzzleId?: string
+  needsEngine?: boolean
+}
+
+type PrefetchTask = {
+  puzzle: Puzzle
+  tried?: string
+  upload?: boolean
+  signal?: AbortSignal
+  engines?: Engine[]
+  onDone?: () => void
+}
+
+type ActivePrefetch = {
+  puzzleId: string
+  tried?: string
+  signal?: AbortSignal
+  task: PrefetchTask
+  controller: AbortController
+}
+
+const urgentQueue: PrefetchTask[] = []
+let dueQueueTasks: PrefetchTask[] = []
+let activeTask: ActivePrefetch | undefined
+let schedulerRunning: Promise<void> | undefined
+const wakeResolvers: (() => void)[] = []
+
+function wakeScheduler() {
+  while (wakeResolvers.length) wakeResolvers.shift()!()
+}
+
+function waitForWake(): Promise<void> {
+  return new Promise(resolve => wakeResolvers.push(resolve))
+}
+
+function prefetchEngines(override?: Engine[]): Engine[] {
+  if (override) return override
+  if (certEngines) return certEngines
+  return typeof Worker === 'undefined' ? [] : getCertEngines()
+}
+
+function ensureScheduler() {
+  if (!schedulerRunning) {
+    schedulerRunning = runScheduler().finally(() => {
+      schedulerRunning = undefined
+      if (urgentQueue.length || dueQueueTasks.length) ensureScheduler()
+    })
+  }
+  wakeScheduler()
+}
+
+async function runScheduler(): Promise<void> {
+  while (urgentQueue.length || dueQueueTasks.length) {
+    while (explaining > 0) await waitForWake()
+    if (!urgentQueue.length && !dueQueueTasks.length) return
+
+    const fromUrgent = urgentQueue.length > 0
+    const task = fromUrgent ? urgentQueue[0] : dueQueueTasks.shift()!
+    if (task.signal?.aborted) {
+      if (fromUrgent) {
+        const idx = urgentQueue.indexOf(task)
+        if (idx >= 0) urgentQueue.splice(idx, 1)
+      }
+      task.onDone?.()
+      continue
     }
-    return await f()
-  } finally {
-    if (--explaining === 0) notifyExplaining(false)
+
+    const engines = prefetchEngines(task.engines)
+    if (!engines.length) {
+      if (fromUrgent) {
+        const idx = urgentQueue.indexOf(task)
+        if (idx >= 0) urgentQueue.splice(idx, 1)
+      }
+      task.onDone?.()
+      continue
+    }
+
+    const alreadyCached = task.tried
+      ? await hasTriedCert(task.puzzle, task.tried)
+      : await hasBaseCerts(task.puzzle)
+    if (alreadyCached) {
+      if (fromUrgent) {
+        const idx = urgentQueue.indexOf(task)
+        if (idx >= 0) urgentQueue.splice(idx, 1)
+      }
+      task.onDone?.()
+      continue
+    }
+
+    const controller = new AbortController()
+    const abortFromCaller = () => controller.abort()
+    task.signal?.addEventListener('abort', abortFromCaller, { once: true })
+    activeTask = {
+      puzzleId: task.puzzle.id,
+      tried: task.tried,
+      signal: task.signal,
+      task,
+      controller,
+    }
+
+    try {
+      if (task.tried) {
+        await precertifyTried(task.puzzle, task.tried, engines, controller.signal)
+      } else {
+        await precertify(task.puzzle, engines, controller.signal)
+        if (!controller.signal.aborted && task.upload && !task.signal?.aborted) {
+          void uploadPacketFor(task.puzzle, engines)
+        }
+      }
+    } catch (e) {
+      // ignore: background prefetch failure on one puzzle must not stall later ones
+      console.warn(e)
+    } finally {
+      activeTask = undefined
+      task.signal?.removeEventListener('abort', abortFromCaller)
+    }
+
+    const preempted = controller.signal.aborted
+    if (fromUrgent) {
+      if (!preempted || task.signal?.aborted) {
+        const idx = urgentQueue.indexOf(task)
+        if (idx >= 0) urgentQueue.splice(idx, 1)
+        task.onDone?.()
+      }
+    } else if (preempted && !task.signal?.aborted) {
+      dueQueueTasks.unshift(task)
+    } else {
+      task.onDone?.()
+    }
   }
 }
 
-// Certify today's and tomorrow's queue in idle time (import-time
-// batching), so tapping "Why?" after a puzzle only checks the wrong try
-export async function precertifyDue(signal: AbortSignal, now = new Date()): Promise<void> {
-  const soon = new Date(+now + 24 * 3600 * 1000)
-  const queue = (await dueQueue(soon)).puzzles
-  const engines = getCertEngines()
-  for (const p of queue) {
-    while (explaining > 0 && !signal.aborted) await new Promise(r => setTimeout(r, 1000))
-    if (signal.aborted) return
-    backgroundBusy = true
-    cutShort = false
-    try {
-      await precertify(p, engines, () => cutShort)
-      // Sync-time packet build: the certified report goes
-      // to the packet store, fire-and-forget; the first player to hit a
-      // unique position builds the packet for everyone
-      if (!cutShort) void uploadPacketFor(p, engines)
-    } catch (e) {
-      console.warn(e)
-      return
-    } finally {
-      backgroundBusy = false
+export async function whileExplaining<T>(f: () => Promise<T>, opts?: ExplainingOptions): Promise<T> {
+  const needsEngine = opts?.needsEngine ?? true
+  ++explaining
+  try {
+    if (explaining === 1) notifyExplaining(true)
+    // Only stop lower-priority background work on a different puzzle; clicking
+    // "Why?" on the puzzle currently being precalculated coalesces onto its
+    // in-flight Stockfish searches without losing progress.
+    if (needsEngine && activeTask && activeTask.puzzleId !== opts?.puzzleId) {
+      activeTask.controller.abort()
+    }
+    return await f()
+  } finally {
+    if (--explaining === 0) {
+      notifyExplaining(false)
+      wakeScheduler()
     }
   }
+}
+
+// Prioritizes the active puzzle first, then the next 1-2 queued puzzles
+export function prefetchPuzzles(puzzles: Puzzle[], engines?: Engine[]): void {
+  const seen = new Set<string>()
+  const list: Puzzle[] = []
+  for (const p of puzzles) {
+    if (!p?.id || p.id.startsWith('sample:') || seen.has(p.id)) continue
+    seen.add(p.id)
+    list.push(p)
+    if (list.length >= 3) break
+  }
+  if (!list.length) return
+  if (!prefetchEngines(engines).length) return
+
+  const headId = list[0].id
+  const headTried = urgentQueue.filter(t => t.tried && t.puzzle.id === headId)
+  const keepActiveHead = activeTask && activeTask.puzzleId === headId && !activeTask.tried ? activeTask.task : undefined
+  const baseTasks = list.map((puzzle, i) => (i === 0 && keepActiveHead ? keepActiveHead : { puzzle, engines }))
+
+  urgentQueue.length = 0
+  if (keepActiveHead) {
+    urgentQueue.push(baseTasks[0], ...headTried, ...baseTasks.slice(1))
+  } else {
+    urgentQueue.push(...headTried, ...baseTasks)
+  }
+
+  if (activeTask && activeTask.puzzleId !== headId) {
+    activeTask.controller.abort()
+  }
+  ensureScheduler()
+}
+
+// Starts refutation search for a player's wrong first try immediately on miss
+export function prefetchTried(puzzle: Puzzle, uci: string, engines?: Engine[]): void {
+  if (!puzzle?.id || puzzle.id.startsWith('sample:')) return
+  if (!prefetchEngines(engines).length) return
+  if (activeTask?.puzzleId === puzzle.id && activeTask.tried === uci) return
+  if (urgentQueue.some(t => t.puzzle.id === puzzle.id && t.tried === uci)) return
+
+  const task: PrefetchTask = { puzzle, tried: uci, engines }
+  if (activeTask?.puzzleId === puzzle.id && !activeTask.tried) {
+    const activeIdx = urgentQueue.indexOf(activeTask.task)
+    urgentQueue.splice(activeIdx >= 0 ? activeIdx + 1 : 0, 0, task)
+  } else {
+    urgentQueue.unshift(task)
+    if (activeTask && activeTask.puzzleId !== puzzle.id) {
+      activeTask.controller.abort()
+    }
+  }
+  ensureScheduler()
+}
+
+// Certify today's and tomorrow's queue in idle time behind any urgent active puzzles
+export async function precertifyDue(signal: AbortSignal, now = new Date(), engines?: Engine[]): Promise<void> {
+  if (signal.aborted) return
+  const soon = new Date(+now + 24 * 3600 * 1000)
+  const queue = (await dueQueue(soon)).puzzles
+  if (signal.aborted || !queue.length) return
+  const list = prefetchEngines(engines)
+  if (!list.length) return
+  await new Promise<void>(resolve => {
+    let remaining = queue.length
+    const finishOne = () => {
+      if (--remaining <= 0) cleanup()
+    }
+    const onAbort = () => {
+      for (let i = dueQueueTasks.length - 1; i >= 0; i--) {
+        if (dueQueueTasks[i].signal === signal) dueQueueTasks.splice(i, 1)
+      }
+      if (activeTask?.signal === signal) activeTask.controller.abort()
+      cleanup()
+    }
+    const cleanup = () => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    dueQueueTasks = queue.map(puzzle => ({ puzzle, upload: true, signal, engines: list, onDone: finishOne }))
+    ensureScheduler()
+  })
 }

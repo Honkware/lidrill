@@ -2,10 +2,11 @@ import { readFileSync } from 'node:fs'
 import { attributesModule, classModule, eventListenersModule, init as initPatch, styleModule, type VNode } from 'snabbdom'
 import { createEmptyCard } from 'ts-fsrs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { CertifyOptions, Engine } from './analysis/engine'
 import { db, type Puzzle } from './db'
 import { Drill, runProgress, SessionReview, type Outcome } from './drill'
 import { CERT_RUN_VERSION, EXPLAIN_VERSION } from './explain'
-import { whileExplaining } from './pipeline'
+import { prefetchPuzzles, prefetchTried, whileExplaining } from './pipeline'
 import { ORANGE } from './puzzles/whyShapes'
 import { buildPacket, validReport, type EngineReport } from './server/packet'
 import { formatPonderLine, type PonderPriors } from './server/ponderPriors'
@@ -825,5 +826,140 @@ describe('Why? ponder line, motif pill, and view rendering', () => {
     } finally {
       dom.remove()
     }
+  })
+})
+
+describe('priority prefetch scheduler', () => {
+  const makeCertEngine = (onCall?: (fen: string, o: CertifyOptions) => Promise<void> | void) =>
+    ({
+      certify: async (fen: string, o: CertifyOptions) => {
+        await onCall?.(fen, o)
+        if (o.signal?.aborted) return { lines: [], depth: 0, nodes: 0, capped: true }
+        const entry = { pv: ['a8a2'], eval: { type: 'cp' as const, value: 0 } }
+        return { lines: Array.from({ length: o.multipv }, () => entry), depth: 18, nodes: 500_000, capped: false, check: { depth: 16, ...entry } }
+      },
+    }) as unknown as Engine
+
+  const p1: Puzzle = { ...legal, id: 'p:pref1', played: '' }
+  const p2: Puzzle = { ...legal, id: 'p:pref2' }
+
+  it('keeps same-puzzle prefetch running during whileExplaining, aborts different puzzle only when engine needed', async () => {
+    let releaseFirst!: () => void
+    const firstGate = new Promise<void>(r => {
+      releaseFirst = r
+    })
+    const signals: AbortSignal[] = []
+    let p1First = true
+    const eng = makeCertEngine(async (_fen, o) => {
+      if (o.signal) signals.push(o.signal)
+      if (p1First) {
+        p1First = false
+        await firstGate
+      }
+    })
+
+    prefetchPuzzles([p1], [eng])
+    await vi.waitFor(() => expect(signals).toHaveLength(1))
+
+    // Same puzzle does NOT abort in-flight search
+    let abortedInsideSame = true
+    await whileExplaining(
+      async () => {
+        abortedInsideSame = signals[0].aborted
+        releaseFirst()
+      },
+      { puzzleId: p1.id, needsEngine: true },
+    )
+    expect(abortedInsideSame).toBe(false)
+    await vi.waitFor(async () => expect(await db.certs.get(p1.id)).toBeDefined())
+
+    // Pre-mark p1 cached so needsEngine: false does not interrupt p2
+    signals.length = 0
+    let releaseP2!: () => void
+    const p2Gate = new Promise<void>(r => {
+      releaseP2 = r
+    })
+    let holdP2 = true
+    const eng2 = makeCertEngine(async (_fen, o) => {
+      if (o.signal) signals.push(o.signal)
+      if (holdP2) {
+        holdP2 = false
+        await p2Gate
+      }
+    })
+    prefetchPuzzles([p2], [eng2])
+    await vi.waitFor(() => expect(signals).toHaveLength(1))
+
+    await whileExplaining(
+      async () => {
+        expect(signals[0].aborted).toBe(false)
+      },
+      { puzzleId: p1.id, needsEngine: false },
+    )
+
+    // Different puzzle with needsEngine: true DOES abort p2 immediately
+    await whileExplaining(
+      async () => {
+        expect(signals[0].aborted).toBe(true)
+        releaseP2()
+      },
+      { puzzleId: 'p:other', needsEngine: true },
+    )
+    await vi.waitFor(async () => expect(await db.certs.get(p2.id)).toBeDefined())
+  })
+
+  it('prefetchTried preempts next puzzle, preserves finished jobs, then resumes next puzzle', async () => {
+    const calls: string[] = []
+    let releaseSecondJob!: () => void
+    const secondGate = new Promise<void>(r => {
+      releaseSecondJob = r
+    })
+    const eng = makeCertEngine(async (fen, o) => {
+      calls.push(`${o.multipv}:${fen}`)
+      if (calls.length === 2) {
+        // Signal readiness, then wait until aborted so preemption happens deterministically
+        await new Promise<void>(resolve => {
+          o.signal?.addEventListener('abort', () => resolve(), { once: true })
+          void secondGate.then(resolve)
+        })
+      }
+    })
+
+    prefetchPuzzles([p2], [eng])
+    await vi.waitFor(() => expect(calls).toHaveLength(2))
+
+    // Wait until p2's first job is persisted before triggering prefetchTried on p1
+    await vi.waitFor(async () => expect(Object.keys((await db.certs.get(p2.id))?.runs ?? {})).toEqual(['best']))
+
+    prefetchTried(p1, 'd2d4', [eng])
+    releaseSecondJob()
+
+    await vi.waitFor(async () => {
+      const c1 = await db.certs.get(p1.id)
+      const c2 = await db.certs.get(p2.id)
+      expect(c1?.runs['tried:d2d4']).toHaveLength(1)
+      expect(Object.keys(c2?.runs ?? {}).sort()).toEqual(['best', 'played', 'threat'])
+    })
+    // 1 preserved best + 1 aborted threat + 1 tried + 2 resumed jobs = 5 certify calls
+    expect(calls).toHaveLength(5)
+  })
+
+  it('Drill.miss triggers prefetchTried for first wrong move at step 0', async () => {
+    const calls: CertifyOptions[] = []
+    const certEngine = makeCertEngine((_fen, o) => {
+      calls.push(o)
+    })
+    const d = new Drill(legal, () => {}, { record: false, certEngines: [certEngine] })
+    await flush()
+
+    expect(d.move('d2', 'd4')).toBe(true)
+    expect(d.feedback).toBe('fail')
+    expect(d.firstTry).toBe('d2d4')
+    await vi.waitFor(async () => {
+      const cert = await db.certs.get(legal.id)
+      expect(cert?.runs['tried:d2d4']).toHaveLength(1)
+    })
+    expect(calls).toHaveLength(1)
+    d.destroy()
   })
 })

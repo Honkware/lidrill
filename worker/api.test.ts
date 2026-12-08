@@ -160,8 +160,8 @@ describe('POST /api/packet', () => {
 })
 
 describe('POST /api/explain v2 (slim)', () => {
-  // Partial-depth packets (e.g. depth 18) still narrate through Gemma 4
-  const partial = forkReport({ best: forkReport().best.map(r => ({ ...r, depth: 18 })) })
+  // Partial-depth packets (e.g. depth 12) still narrate through Gemma 4
+  const partial = forkReport({ best: forkReport().best.map(r => ({ ...r, depth: 12 })) })
   const stubAi = () => {
     aiHandler = async (slug, inputs) => {
       const user = String((inputs.messages as { content?: string }[] | undefined)?.[1]?.content ?? '')
@@ -379,7 +379,7 @@ describe('POST /api/explain v1 (legacy report-in)', () => {
 
   it('still builds from the report and stamps the browser tier', async () => {
     stubAi()
-    const res = await post('/api/explain', forkReport({ best: forkReport().best.map(r => ({ ...r, depth: 18 })) }))
+    const res = await post('/api/explain', forkReport({ best: forkReport().best.map(r => ({ ...r, depth: 12 })) }))
     expect(res.status).toBe(200)
     const data = (await res.json()) as { version: number; source: string; packet: { meta: { certification: { tier: string; policyVersion: string } } } }
     expect(data.version).toBe(18)
@@ -389,7 +389,7 @@ describe('POST /api/explain v1 (legacy report-in)', () => {
   })
 
   it('validates optional userElo on v1 payloads', async () => {
-    const partial = forkReport({ best: forkReport().best.map(r => ({ ...r, depth: 18 })) })
+    const partial = forkReport({ best: forkReport().best.map(r => ({ ...r, depth: 12 })) })
     expect((await post('/api/explain', { ...partial, userElo: 599 })).status).toBe(400)
     expect((await post('/api/explain', { ...partial, userElo: 2601 })).status).toBe(400)
     expect((await post('/api/explain', { ...partial, userElo: '1500' })).status).toBe(400)
@@ -398,7 +398,7 @@ describe('POST /api/explain v1 (legacy report-in)', () => {
 
   it('stores the built packet via waitUntil when tried is absent, and skips when tried is set', async () => {
     stubAi()
-    const partial = forkReport({ best: forkReport().best.map(r => ({ ...r, depth: 18 })) })
+    const partial = forkReport({ best: forkReport().best.map(r => ({ ...r, depth: 12 })) })
     const withTried = { ...partial, tried: { uci: 'd5e3', runs: [run([{ pv: ['a8a2'], eval: cp(0) }]), run([{ pv: ['a8a2'], eval: cp(10) }])] } }
     expect((await post('/api/explain', withTried)).status).toBe(200)
     await new Promise(r => setTimeout(r, 0))
@@ -484,7 +484,7 @@ describe('POST /api/explain Ponder priors and KV caching', () => {
     expect(ponderPut.ttl).toBe(30 * 86400)
 
     // Partial packet (different solved move so both Edge cache and why/ KV miss) still reuses ponder/v1 KV without fetching backend
-    const second = await post('/api/explain', { ...forkReport({ best: forkReport().best.map(r => ({ ...r, depth: 18 })) }), userElo: 1450, solved: 'd5f6' })
+    const second = await post('/api/explain', { ...forkReport({ best: forkReport().best.map(r => ({ ...r, depth: 12 })) }), userElo: 1450, solved: 'd5f6' })
     expect(second.status).toBe(200)
     const secondJson = (await second.json()) as { source: string; ponder?: PonderPriors }
     expect(secondJson.source).toBe('model')
@@ -504,7 +504,7 @@ describe('POST /api/explain Ponder priors and KV caching', () => {
       return new Response('{}', { status: 404 })
     })
 
-    const res = await post('/api/explain', { ...forkReport({ best: forkReport().best.map(r => ({ ...r, depth: 18 })) }), userElo: 2550 })
+    const res = await post('/api/explain', { ...forkReport({ best: forkReport().best.map(r => ({ ...r, depth: 12 })) }), userElo: 2550 })
     expect(res.status).toBe(200)
     expect(requestedLevels).toEqual([[2550]])
     const data = (await res.json()) as { ponder?: PonderPriors }
@@ -515,7 +515,7 @@ describe('POST /api/explain Ponder priors and KV caching', () => {
 
   it('fails open when /ponder/priors returns 404, 500, or times out', async () => {
     stubAi()
-    const partial = forkReport({ best: forkReport().best.map(r => ({ ...r, depth: 18 })) })
+    const partial = forkReport({ best: forkReport().best.map(r => ({ ...r, depth: 12 })) })
     for (const mode of ['404', '500', 'timeout'] as const) {
       kv.clear()
       vi.stubGlobal('fetch', async () => {

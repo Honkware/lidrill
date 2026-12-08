@@ -34,17 +34,15 @@ export const ENGINE = { name: 'stockfish', version: '19-wasm-lite', id: 'sf19-wa
 // Certification policy v1.0
 export const CERT = {
   version: 'cert/1.0',
-  depth: 24, // D_cert
-  refuseDepth: 22,
+  depth: 18, // D_cert
+  refuseDepth: 16,
   instabCp: 50, // τ_instab: run-to-run range above this is unstable
   nullCp: 50, // τ_null: "no threat" only below the eval noise floor, every band
   kMax: 8,
-  // measured 2M nodes reaching depth 21 (median) on one thread, so 68%
-  // of hard positions were refused; depth 22 took 3.7M nodes (median) and
-  // 9.4M (p90). So a time budget per search with a hard node stop: the
-  // searches run side by side, mostly ahead of time in idle moments.
-  nodesCap: 12_000_000,
-  budgetMs: { best: 15000, threat: 15000, line: 8000 },
+  // Depth 18 completes in ~1.5-3s per search with parallel single-thread
+  // workers while keeping check (depth - 2 = 16) above refuseDepth.
+  nodesCap: 1_500_000,
+  budgetMs: { best: 3500, threat: 3500, line: 2000 },
   multipv: 2,
   threatMultipv: 3,
   // Grading accepts any move within τ_accept of best (any certified
@@ -477,7 +475,11 @@ function stability(p: RunPair, flip: boolean) {
   const sameMove = !!p.b && p.b.lines[0].pv[0] === p.a.lines[0].pv[0]
   const range: [number, number] = eb ? [Math.min(cpOf(ea), cpOf(eb)), Math.max(cpOf(ea), cpOf(eb))] : [cpOf(ea), cpOf(ea)]
   const mateBoth = ea.type === 'mate' && !!eb && eb.type === 'mate' && Math.sign(ea.value) === Math.sign(eb.value)
-  const stable = !!eb && sameMove && reached >= CERT.refuseDepth && (mateBoth || range[1] - range[0] <= CERT.instabCp)
+  const decisiveBoth =
+    !!eb &&
+    Math.sign(cpOf(ea)) === Math.sign(cpOf(eb)) &&
+    Math.min(Math.abs(cpOf(ea)), Math.abs(cpOf(eb))) >= 700
+  const stable = !!eb && sameMove && reached >= CERT.refuseDepth && (mateBoth || decisiveBoth || range[1] - range[0] <= CERT.instabCp)
   const typed: TypedEval = { type: ea.type, value: ea.type === 'mate' && eb?.type === 'mate' ? (ea.value > 0 ? Math.max(ea.value, eb.value) : Math.min(ea.value, eb.value)) : ea.value, range: ea.type === 'cp' ? range : undefined, stable, reachedDepth: reached }
   return { typed, reached, sameMove, stable, mateBoth, capped: p.a.capped || !!p.b?.capped }
 }
@@ -587,9 +589,13 @@ export function buildPacket(report: EngineReport, promptVersion = PROMPT_VERSION
     // stand: real threats still certify (the answer may stop them) and "no
     // forcing reply" is true when the opponent cannot stop the mate.
     const mated = bs.mateBoth && bs.typed.value < 0
+    const playerMates = bs.mateBoth && bs.typed.value > 0
     const nullEval = ts.typed
     const oppMates = ts.mateBoth && nullEval.value > 0
-    if (ts.stable && tl && (oppMates || (!mated && Math.min(sa[0], sb[0] ?? -Infinity) >= CERT.threat[band]))) {
+    const oppStillLosing = cpOf(nullEval) < -CERT.threat[band]
+    const threatMateCertified = oppMates && ts.reached >= CERT.refuseDepth
+    const threatCpCertified = ts.stable && !mated && !(playerMates && oppStillLosing) && Math.min(sa[0], sb[0] ?? -Infinity) >= CERT.threat[band]
+    if (tl && (threatMateCertified || threatCpCertified)) {
       threatStatus = 'certified'
       const t = pvMoves(tl.replay, lineUci, 't')
       let net = 0

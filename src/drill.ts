@@ -13,7 +13,7 @@ import type { Engine } from './analysis/engine'
 import { addMove, lastPath, makeRoot, nodeAt, nodesAlong, type AnalysisNode, type Path } from './analysis/tree'
 import { checkColor } from './checkColor'
 import { db, type Game, type Puzzle } from './db'
-import { CERT_RUN_VERSION, contextFor, explain, EXPLAIN_VERSION, type ExplainResult } from './explain'
+import { CERT_RUN_VERSION, contextFor, explain, EXPLAIN_VERSION, needsCertJobs, type ExplainResult } from './explain'
 import { whyShapes, type WhyStored } from './puzzles/whyShapes'
 import { membershipOf, solvingRefOf, type Packet, type SlotName } from './server/packet'
 import { formatPonderLine } from './server/ponderPriors'
@@ -655,7 +655,14 @@ export class Drill {
   private miss(uci: string, san: string) {
     this.misses.push(san)
     sound.bad() // the grade: wrong move
-    if (this.step === 0) this.firstTry ??= uci
+    if (this.step === 0 && !this.firstTry) {
+      this.firstTry = uci
+      if (!this.opts.note && uci !== this.puzzle.played && !(this.puzzle.alternatives ?? [this.puzzle.solution[0]]).includes(uci)) {
+        void import('./pipeline').then(p => {
+          if (!this.destroyed) p.prefetchTried(this.puzzle, uci, this.opts.certEngines)
+        })
+      }
+    }
     this.feedback = 'fail'
     this.reverting = true
     this.canViewSolution = true
@@ -722,6 +729,14 @@ export class Drill {
     this.outcome = this.failed ? 'missed' : this.shown ? 'shown' : this.hinted ? 'hinted' : 'clean'
     this.sync()
     this.redraw()
+    if (!this.opts.arrows && !this.stored.runs) {
+      void db.certs.get(this.puzzle.id).then(cert => {
+        if (this.destroyed || cert?.version !== CERT_RUN_VERSION) return
+        this.stored = { ...this.stored, runs: cert.runs }
+        this.syncShapes()
+        this.redraw()
+      })
+    }
     await this.record(this.outcome)
     this.opts.onFinish?.(this.outcome)
     this.redraw()
@@ -849,20 +864,24 @@ export class Drill {
         if (this.why?.loading) this.why = { loading: true }
         this.redraw()
       }
-      const e = await pipeline.whileExplaining(() =>
-        explain(
-          this.puzzle,
-          engines,
-          ctx,
-          this.firstTry,
-          (done, total) => {
-            if (this.destroyed) return
-            if (this.why?.loading) this.why = { loading: true, progress: [done, total] }
-            this.redraw()
-          },
-          this.solvedMove,
-          onPacket,
-        ),
+      const needsEngine = await needsCertJobs(this.puzzle, this.firstTry)
+      if (this.destroyed) return
+      const e = await pipeline.whileExplaining(
+        () =>
+          explain(
+            this.puzzle,
+            engines,
+            ctx,
+            this.firstTry,
+            (done, total) => {
+              if (this.destroyed) return
+              if (this.why?.loading) this.why = { loading: true, progress: [done, total] }
+              this.redraw()
+            },
+            this.solvedMove,
+            onPacket,
+          ),
+        { puzzleId: this.puzzle.id, needsEngine },
       )
       if (this.destroyed) return
       // The packet may certify a threat the stored runs could not show
