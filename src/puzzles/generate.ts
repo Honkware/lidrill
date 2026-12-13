@@ -29,9 +29,10 @@ export interface GenerateOptions {
 export const SOLUTION_PLIES_CAP: Record<Band, number> = { beginner: 2, club: 3, advanced: 5 }
 
 // Bumped when the generator changes what it takes (2: hold puzzles;
-// 3: band ply cap; 4: win-chance uniqueness, playable floor, no holds);
+// 3: band ply cap; 4: win-chance uniqueness, playable floor, no holds;
+// 5: prune stale unreviewed puzzles that fail current uniqueness/solution gates);
 // older games are then looked at again
-export const GENERATOR_VERSION = 4
+export const GENERATOR_VERSION = 5
 
 const MATE_CP = 1000
 

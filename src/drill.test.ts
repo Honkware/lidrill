@@ -70,6 +70,8 @@ describe('puzzle flow', () => {
     expect(await db.reviews.count()).toBe(1)
     expect((await lastReview()).solved).toBe(false)
     expect(d.misses).toEqual(['Kxd1'])
+    expect(d.firstTry).toBe('e1d1')
+    expect(d.solvedMove).toBeUndefined()
   })
 
   it('accepts any mate, not only the listed move', async () => {

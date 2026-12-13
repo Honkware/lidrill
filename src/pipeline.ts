@@ -213,7 +213,15 @@ export async function syncAndAnalyze(
     getPool(),
     async (game, eng) => {
       onStatus(`Rechecking analyzed games for puzzles, ${++rechecked} of ${stale.length}...`)
-      await savePuzzles(await generatePuzzles(game, eng, genOpts), false)
+      const found = await generatePuzzles(game, eng, genOpts)
+      const foundIds = new Set(found.map(p => p.id))
+      await db.puzzles
+        .where('gameId')
+        .equals(game.id)
+        .filter(p => p.source !== 'lichess' && p.card.reps === 0 && inDeck(p) && !foundIds.has(p.id))
+        .delete()
+      const existing = await db.puzzles.bulkGet(found.map(p => p.id))
+      await db.puzzles.bulkPut(found.filter((_, i) => !existing[i] || (existing[i].card.reps === 0 && !existing[i].buried)))
       await db.games.update(game.id, { puzzlesVersion: GENERATOR_VERSION })
     },
     signal,

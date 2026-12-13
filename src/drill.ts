@@ -612,7 +612,7 @@ export class Drill {
     this.started = true
     this.showHint = false
     const end = this.push(hit ?? uci, { mark: 'good' })
-    if (this.step === 0) this.solvedMove ??= hit ?? uci
+    if (this.step === 0 && !this.failed) this.solvedMove ??= hit ?? uci
     this.step++
     sound.good() // the grade: right move
     if (end.isCheckmate() || this.step >= this.puzzle.solution.length) {

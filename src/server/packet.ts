@@ -11,6 +11,7 @@ import { family, HABIT_LIB_VERSION, selectHabit } from './habits'
 import { MOTIF_LIB_VERSION, motifEntry, type MotifKey } from './motifLib'
 import { motifs, type Motif, type MotifName } from './motifs'
 import { fromFen, replay, escapeNetText, escapeSquares, type LineReplay, type PlayedMove } from './facts'
+import { normalizeCastleUci } from './ponderPriors'
 import { READABILITY_VERSION } from './readability'
 
 // The facts packet. The browser runs Stockfish and sends
@@ -488,7 +489,7 @@ function stability(p: RunPair, flip: boolean) {
 
 export type BuildResult = { ok: true; packet: Packet } | { ok: false; error: string }
 
-export const PROMPT_VERSION = 'p3.0'
+export const PROMPT_VERSION = 'p3.1'
 export const RENDERER_VERSION = 'render/2.0'
 
 export function buildPacket(report: EngineReport, promptVersion = PROMPT_VERSION): BuildResult {
@@ -509,11 +510,15 @@ export function buildPacket(report: EngineReport, promptVersion = PROMPT_VERSION
   else if (!bs.sameMove) refusals.push('best move differs between runs')
   else if (!bs.stable && !bs.capped && bs.reached >= CERT.refuseDepth) refusals.push(`eval range over ${CERT.instabCp} cp`)
   const accepted = report.holding?.length ? report.holding : [report.solution[0]]
+  const acceptedNorm = accepted.map(u => normalizeCastleUci(fen, u))
   const engineBest = best.a.lines[0].pv[0]
-  if (!accepted.includes(engineBest)) refusals.push('engine best move is not the puzzle answer')
+  const engineBestNorm = normalizeCastleUci(fen, engineBest)
+  const engineAgrees = acceptedNorm.includes(engineBestNorm)
+  if (!engineAgrees) refusals.push('engine best move is not the puzzle answer')
 
-  const answer = accepted.includes(engineBest) ? engineBest : report.solution[0]
-  const pvUci = engineBest === answer ? best.a.lines[0].pv.slice(0, 8) : report.solution.slice(0, 8)
+  const answer = engineAgrees ? engineBest : report.solution[0]
+  const answerNorm = normalizeCastleUci(fen, answer)
+  const pvUci = engineAgrees ? best.a.lines[0].pv.slice(0, 8) : report.solution.slice(0, 8)
   const pvLine = uciLine(fen, pvUci)
   if (!pvLine) return { ok: false, error: 'best line is not legal' }
   const pv = pvMoves(pvLine.replay, pvUci, 'pv')
@@ -531,9 +536,9 @@ export function buildPacket(report: EngineReport, promptVersion = PROMPT_VERSION
   const gaps = [gapOf(best.a), best.b ? gapOf(best.b) : -Infinity]
   const minGap = Math.min(...gaps)
   const isHold = !!report.holding?.length
-  const unique = !isHold && minGap >= margin
+  const unique = engineAgrees && !isHold && minGap >= margin
   if (!isHold && minGap < margin) refusals.push(`gap ${Number.isFinite(minGap) ? minGap : '?'} cp < margin ${margin}`)
-  const mateIn = bs.mateBoth && bs.typed.value > 0 ? bs.typed.value : null
+  const mateIn = engineAgrees && bs.mateBoth && bs.typed.value > 0 ? bs.typed.value : null
 
   // The game move and the player's try: their own runs
   const moveFact = (m: { uci: string; runs: EngineRun[] } | undefined, id: 'played' | 'tried', prefix: string): MoveFact | undefined => {
@@ -551,7 +556,7 @@ export function buildPacket(report: EngineReport, promptVersion = PROMPT_VERSION
     const swing: TypedEval =
       st.typed.type === 'mate' && st.typed.value < 0
         ? { type: 'mate', value: st.typed.value, stable, reachedDepth: st.reached }
-        : bs.typed.type === 'mate' && bs.typed.value > 0
+        : engineAgrees && bs.typed.type === 'mate' && bs.typed.value > 0
           ? { type: 'mate', value: bs.typed.value, stable, reachedDepth: st.reached }
           : { type: 'cp', value: cpOf(st.typed) - cpOf(bs.typed), stable, reachedDepth: st.reached }
     return {
@@ -563,7 +568,9 @@ export function buildPacket(report: EngineReport, promptVersion = PROMPT_VERSION
     }
   }
   const played = moveFact(report.played, 'played', 'pl')
-  const tried = report.tried && report.tried.uci !== report.played?.uci && !accepted.includes(report.tried.uci) ? moveFact(report.tried, 'tried', 'tr') : undefined
+  const playedNorm = report.played ? normalizeCastleUci(fen, report.played.uci) : undefined
+  const triedNorm = report.tried ? normalizeCastleUci(fen, report.tried.uci) : undefined
+  const tried = report.tried && triedNorm !== playedNorm && !acceptedNorm.includes(triedNorm!) ? moveFact(report.tried, 'tried', 'tr') : undefined
   const afterPlayed = report.played ? stability(pair(report.played.runs), true) : undefined
   if (played && !played.swing!.stable) refusals.push('game move eval unstable')
 
@@ -632,8 +639,9 @@ export function buildPacket(report: EngineReport, promptVersion = PROMPT_VERSION
     return p.isCheck() && k !== undefined ? makeSquare(k) : null
   }
 
-  // Alternatives from the first run's other lines
+  // Alternatives from the first run's other lines (never duplicate the answer move itself)
   const alternatives: Packet['alternatives'] = best.a.lines.slice(1, 4).flatMap((l, i) => {
+    if (normalizeCastleUci(fen, l.pv[0]) === answerNorm) return []
     const line = uciLine(fen, [l.pv[0]])
     if (!line) return []
     const e = pov(l.eval, false)

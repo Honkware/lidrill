@@ -43,7 +43,9 @@ export const SYSTEM_V3 = [
   'You are a concise, observant chess coach explaining one puzzle position to an improving player.',
   'Write 2 to 3 short plain-English sentences (6 to 95 words total) as {"summary": "..."}.',
   'Adapt your vocabulary to band: beginner uses everyday piece names and concrete threats with no jargon; club uses clear tactical and positional reasons; advanced uses crisp calculation and forcing alternatives.',
-  'Respect the solve frame: in miss, explain concretely why the tried or game move failed and state the best move (or holding move) and why it works; in best, affirm the found move without praise words and explain why it works (never say "best was", "cost you", "you missed", "you hung", or "gave away"); in set, confirm the solving move works while noting the engine top choice (never say "cost you", "your move fails", "blundered", or "missed the win").',
+  'Respect the solve frame: in miss, explain concretely why the tried or game move failed (or if tried.label is "good", note that it is playable while the puzzle asks for best.san) and state the best move (or holding move) and why it works; in best, affirm the found move without praise words and explain why it works (never say "best was", "cost you", "you missed", "you hung", or "gave away"); in set, confirm the solving move works while noting the engine top choice (never say "cost you", "your move fails", "blundered", or "missed the win").',
+  'Use only the concrete facts given in steps, motifs, threat, features, and eval verdicts. Never guess which piece is on a square or what piece a capture takes; only name captures and pieces explicitly shown in steps, threat, or motifs.',
+  'If engineNote is present, explain the stored puzzle line neutrally without claiming it is the only winning move.',
   'When ponder data is present and shows a clear human decoy or rating gap between userElo and masterElo, you may briefly weave in that human insight.',
   'Cite only moves present in the provided lines using standard algebraic notation (such as Nc7+, O-O, exd5). Never write raw UCI coordinates like d5c7.',
   'Only mention checkmate or mate if canSayMate is true.',
@@ -64,6 +66,17 @@ const hasAnyMate = (p: Packet): boolean =>
   p.certificates.some(c => c.type === 'mate') ||
   p.threat?.consequence.type === 'mate' ||
   [p.played, p.tried].some(f => f?.reply.some(r => r.mate))
+
+function describeMoves(moves: Packet['best']['pv']): string[] {
+  return moves.map(m => {
+    const actor = m.side === 'w' ? 'White' : 'Black'
+    const notes: string[] = []
+    if (m.captured) notes.push(`captures ${pieceName(m.captured)} on ${m.to}`)
+    if (m.mate) notes.push('checkmate')
+    else if (m.givesCheck) notes.push('check')
+    return notes.length ? `${actor}: ${m.san} (${notes.join(', ')})` : `${actor}: ${m.san}`
+  })
+}
 
 function threatConsequenceText(p: Packet): string {
   const t = p.threat!
@@ -89,35 +102,45 @@ export function coachContext(p: Packet, frame: FrameContext = MISS_FRAME, ponder
     return costWords(Math.abs(swing.value)) ?? amount(swing.value, p.context.band)
   }
 
+  const engineDisagrees = p.meta.certification.refusals.includes('engine best move is not the puzzle answer')
+  const showPlayed = frame.membership === 'miss' && !!p.played
+
   return {
     band: p.context.band,
     frame: frame.membership,
     solvingMove,
     canSayMate: anyMate,
+    ...(engineDisagrees ? { engineNote: 'Stockfish prefers another move at this depth; explain the stored puzzle line neutrally without claiming it is uniquely best.' } : {}),
     position: {
       side: p.position.playerColor,
+      opponent: p.position.playerColor === 'white' ? 'black' : 'white',
       moveNumber: p.position.moveNumber,
       phase: p.position.phase,
       inCheck: p.position.check.before,
+      evalBefore: p.eval.verdict.before,
       ...(p.context.opening ? { opening: p.context.opening } : {}),
       ...(p.position.drawRule ? { drawRule: p.position.drawRule } : {}),
     },
-    played: p.played
+    played: showPlayed
       ? {
-          san: p.played.san,
+          san: p.played!.san,
+          label: p.played!.label,
           evalVerdictBefore: p.eval.verdict.before,
           evalVerdictAfter: p.eval.verdict.afterPlayed ?? null,
-          costWords: moveCost(p.played.swing),
-          mate: p.played.reply.some(r => r.mate),
-          refutationLine: p.played.reply.slice(0, 5).map(r => r.san),
+          costWords: moveCost(p.played!.swing),
+          mate: p.played!.reply.some(r => r.mate),
+          refutationLine: p.played!.reply.slice(0, 5).map(r => r.san),
+          steps: describeMoves([p.played!, ...p.played!.reply.slice(0, 4)]),
         }
       : null,
     tried: p.tried
       ? {
           san: p.tried.san,
+          label: p.tried.label,
           costWords: moveCost(p.tried.swing),
           mate: p.tried.reply.some(r => r.mate),
           refutationLine: p.tried.reply.slice(0, 5).map(r => r.san),
+          steps: describeMoves([p.tried, ...p.tried.reply.slice(0, 4)]),
         }
       : null,
     best: {
@@ -126,7 +149,9 @@ export function coachContext(p: Packet, frame: FrameContext = MISS_FRAME, ponder
       mateIn: anyMate ? p.best.mateIn : null,
       unique: p.best.unique,
       forcingGapWords: p.best.uniquenessGapCp !== null ? amount(p.best.uniquenessGapCp, p.context.band) : null,
+      materialGainAfterLine: p.best.materialAfterPv,
       line: p.best.pv.slice(0, 5).map(m => m.san),
+      steps: describeMoves(p.best.pv.slice(0, 5)),
     },
     holding: p.holding.map(h => h.san),
     alternatives: p.alternatives.map(a => ({
@@ -141,6 +166,7 @@ export function coachContext(p: Packet, frame: FrameContext = MISS_FRAME, ponder
             san: p.threat.san,
             consequence: threatConsequenceText(p),
             stoppedByBest: p.certificates.some(c => c.id === 'c-stops'),
+            steps: describeMoves(p.threat.line.slice(0, 4)),
           }
         : null,
     motifs: p.certificates

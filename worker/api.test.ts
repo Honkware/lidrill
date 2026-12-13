@@ -297,7 +297,7 @@ describe('POST /api/explain with a model', () => {
     expect(data.slots.find(s => s.slot === 'why')?.text).toBe(goodSummary)
     expect(data.slots.find(s => s.slot === 'pattern')?.text).toBe('Fork')
     expect(passes).toEqual(['@cf/google/gemma-4-26b-a4b-it:json_object'])
-    expect(stored()).toEqual([{ key: expect.stringMatching(/^why\/p3\.0\/18\/[0-9a-f]{64}$/), ttl: 30 * 86400 }])
+    expect(stored()).toEqual([{ key: expect.stringMatching(/^why\/p3\.1\/18\/[0-9a-f]{64}$/), ttl: 30 * 86400 }])
   })
 
   it('falls back to OpenRouter when env.AI is absent and floors cleanly when neither is configured', async () => {

@@ -529,6 +529,55 @@ describe('narrator pipeline', () => {
     const n = await narrate(p, call, { membership: 'miss' }, { ponder })
     expect(n).toMatchObject({ source: 'model', path: 'one-pass', summary })
   })
+
+  it('grounds coachContext with annotated side/capture steps and omits played in best frame', () => {
+    const missCtx = coachContext(p, MISS_FRAME_COPY)
+    expect(missCtx.position.side).toBe('white')
+    expect(missCtx.position.opponent).toBe('black')
+    expect(missCtx.best.steps).toEqual(['White: Nc7+ (check)', 'Black: Kd7', 'White: Nxa8 (captures rook on a8)'])
+    expect(missCtx.played?.steps[0]).toBe('White: Ke2')
+    expect(missCtx.played?.steps[1]).toBe('Black: Ra2+ (check)')
+
+    const bestCtx = coachContext(p, { membership: 'best', solvingRef: 'best' })
+    expect(bestCtx.played).toBeNull()
+  })
+
+  it('prevents self-contradictory alternatives, mateIn, and uniqueness when engine disagrees with stored solution', () => {
+    // Stored solution is e1e2 (which is also Stockfish line #2) while Stockfish prefers d5c7 (mate in 2)
+    const disagreed = packetOf(
+      forkReport({
+        solution: ['e1e2'],
+        best: [
+          run([{ pv: ['d5c7', 'e8d7', 'c7a8'], eval: { type: 'mate', value: 2 } }, { pv: ['e1e2'], eval: cp(50) }]),
+          run([{ pv: ['d5c7', 'e8d7', 'c7a8'], eval: { type: 'mate', value: 2 } }, { pv: ['e1e2'], eval: cp(50) }]),
+        ],
+      }),
+    )
+    expect(disagreed.best.uci).toBe('e1e2')
+    expect(disagreed.best.unique).toBe(false)
+    expect(disagreed.best.mateIn).toBeNull()
+    expect(disagreed.alternatives.some(a => a.uci === 'e1e2')).toBe(false)
+    expect(coachContext(disagreed, MISS_FRAME_COPY).engineNote).toMatch(/Stockfish prefers another move/i)
+  })
+
+  it('normalizes king-to-rook castling UCI so solution e1h1 matches engine e1g1', () => {
+    const castleFen = '4k3/8/8/8/8/8/8/4K2R w K - 0 1'
+    const castle = packetOf(
+      forkReport({
+        fen: castleFen,
+        solution: ['e1h1'],
+        played: undefined,
+        threat: undefined,
+        best: [
+          run([{ pv: ['e1g1'], eval: cp(550) }, { pv: ['e1d1'], eval: cp(100) }]),
+          run([{ pv: ['e1g1'], eval: cp(550) }, { pv: ['e1d1'], eval: cp(100) }]),
+        ],
+      }),
+    )
+    expect(castle.meta.certification.refusals).not.toContain('engine best move is not the puzzle answer')
+    expect(castle.best.san).toBe('O-O')
+    expect(castle.best.unique).toBe(true)
+  })
 })
 
 const MISS_FRAME_COPY = { membership: 'miss' as const }
