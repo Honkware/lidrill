@@ -135,7 +135,7 @@ export function playView(ctrl: Ctrl): VNode {
     side: [
       // Once it is over the summary comes first, in view under the board on a phone
       ...(run.state === 'over'
-        ? [el('div', 'rail divide-y divide-line', [el('div', 'p-3.5', [over(ctrl)]), moves])]
+        ? [el('div', 'rail divide-y divide-line', [el('div', 'p-4', [over(ctrl)]), moves])]
         : [
             run.promoting ? promotion(run) : null,
             el('div', 'rail divide-y divide-line', [
