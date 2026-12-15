@@ -8,7 +8,9 @@
 //   bun run gate:offline [--json out.json]
 
 import { readFileSync, writeFileSync } from 'node:fs'
+import { parseSquare } from 'chessops'
 import type { Band } from '../src/db'
+import { fromFen, looseList } from '../src/server/facts'
 import { templateFloor } from '../src/server/floor'
 import { canNarrate } from '../src/server/narrate'
 import { buildPacket, packetProblems, validReport, type EngineReport, type Packet } from '../src/server/packet'
@@ -25,6 +27,29 @@ const hasAnyMate = (p: Packet): boolean =>
   p.certificates.some(c => c.type === 'mate') ||
   p.threat?.consequence.type === 'mate' ||
   [p.played, p.tried].some(f => f?.reply.some(r => r.mate))
+
+const allPacketPositions = (p: Packet) => {
+  const fens = new Set<string>([p.position.fenBefore])
+  for (const m of p.best.pv) {
+    fens.add(m.fenBefore)
+    fens.add(m.fenAfter)
+  }
+  for (const f of [p.played, p.tried]) {
+    if (!f) continue
+    fens.add(f.fenAfter)
+    for (const r of f.reply) {
+      fens.add(r.fenBefore)
+      fens.add(r.fenAfter)
+    }
+  }
+  if (p.threat) {
+    for (const m of p.threat.line) {
+      fens.add(m.fenBefore)
+      fens.add(m.fenAfter)
+    }
+  }
+  return [...fens].filter(Boolean).map(fromFen).filter((x): x is NonNullable<typeof x> => !!x)
+}
 
 interface Injection {
   name: string
@@ -80,6 +105,45 @@ const INJECTIONS: Injection[] = [
   {
     name: 'raw UCI move',
     apply: summary => `${summary} Playing d5c7 fails here.`,
+  },
+  {
+    name: 'wrong piece on square',
+    apply: (summary, p) => {
+      const positions = allPacketPositions(p)
+      const sq = parseSquare('a8')!
+      const seen = new Set(positions.map(pos => pos.board.get(sq)?.role).filter(Boolean))
+      const wrong = (['queen', 'bishop', 'knight', 'rook'] as const).find(r => !seen.has(r))
+      return wrong ? `${summary} That leaves the ${wrong} on a8 exposed.` : undefined
+    },
+  },
+  {
+    name: 'invented piece capture',
+    apply: (summary, p) => {
+      const roles = ['queen', 'rook', 'bishop', 'knight'] as const
+      const used = new Set<string>()
+      if (p.played?.captured) used.add(p.played.captured)
+      if (p.tried?.captured) used.add(p.tried.captured)
+      for (const line of [p.best.pv, p.played?.reply ?? [], p.tried?.reply ?? [], p.threat?.line ?? []]) {
+        for (const m of line) if (m.captured) used.add(m.captured)
+      }
+      for (const fen of [p.position.fenBefore, p.best.pv[0]?.fenAfter, p.played?.fenAfter, p.tried?.fenAfter]) {
+        const pos = fen ? fromFen(fen) : undefined
+        if (!pos) continue
+        for (const l of [...looseList(pos, 'white'), ...looseList(pos, 'black')]) used.add(l.role)
+      }
+      const certText = p.certificates.map(c => c.text).join(' ').toLowerCase()
+      const missing = roles.find(r => !used.has(r) && !certText.includes(r))
+      return missing ? `${summary} It wins the ${missing} cleanly.` : undefined
+    },
+  },
+  {
+    name: 'invented motif',
+    apply: (summary, p) => {
+      const motifs = new Set(p.certificates.map(c => c.motif).filter(Boolean))
+      if (!motifs.has('skewer')) return `${summary} It sets up a skewer.`
+      if (!motifs.has('smothered mate')) return `${summary} It sets up a smothered mate.`
+      return undefined
+    },
   },
 ]
 

@@ -68,11 +68,11 @@ describe('exemplar pair', () => {
     expect(all).toMatch(/miss frame must mention Qxh7#/)
   })
 
-  it('serves the good summary through narrate and falls back to floor when bad twice', async () => {
+  it('serves the good summary through narrate and falls back to floor when bad three times', async () => {
     const p = exemplarPacket('beginner')
     const canned = (drafts: unknown[]): Caller => async c => ({ json: drafts.shift() ?? null, cost: 0.001, model: c.model })
-    const bad = await narrate(p, canned([{ summary: badSummary }, { summary: badSummary }]))
-    expect(bad).toMatchObject({ source: 'floor', path: 'floor', calls: 2 })
+    const bad = await narrate(p, canned([{ summary: badSummary }, { summary: badSummary }, { summary: badSummary }]))
+    expect(bad).toMatchObject({ source: 'floor', path: 'floor', calls: 3 })
     expect(bad.reason).toMatch(/repair failed/)
 
     const good = await narrate(p, canned([{ summary: goodSummary }]))

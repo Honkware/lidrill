@@ -1,6 +1,10 @@
-import type { MotifName } from './motifs'
+import type { Chess } from 'chessops/chess'
+import type { Role } from 'chessops/types'
+import { makeSquare, parseSquare, parseUci } from 'chessops/util'
+import { fromFen, looseList, pieceName } from './facts'
+import { pinsOf, type MotifName } from './motifs'
 import type { Packet, SetMembership } from './packet'
-import type { PonderPriors } from './ponderPriors'
+import { normalizeCastleUci, type PonderPriors } from './ponderPriors'
 import { words } from './readability'
 import { toneViolations } from './tone'
 
@@ -123,6 +127,181 @@ function mentionsMoveToken(summary: string, san: string): boolean {
   return false
 }
 
+const PIECE_ON_SQ_RE =
+  /(?:(?:the|a|an|white(?:'s)?|black(?:'s)?|your|their|opponent(?:'s)?)\s+(pawn|knight|bishop|rook|queen|king)\s+(?:on|at)\s+([a-h][1-8])|\b(pawn|knight|bishop|rook|queen|king)\s+on\s+([a-h][1-8]))\b/gi
+const CAPTURE_CLAIM_RE =
+  /\b(wins?|winning|won|captures?|capturing|takes?|taking|loses?|losing|lost|drops?|dropping|hangs?|hanging)\s+(?:the|a|an|your|their|white(?:'s)?|black(?:'s)?)\s+(knight|bishop|rook|queen)\b/gi
+const NEGATED_PREFIX_RE = /\b(?:without|avoid(?:s|ed|ing)?|not|never|no|instead\s+of|saves?|saved|saving|protects?|protected|protecting|keeps?|kept|keeping)\s*$/i
+
+const MOTIF_PATTERNS: [MotifName, RegExp][] = [
+  ['skewer', /\bskewer(?:s|ed|ing)?\b/i],
+  ['smothered mate', /\bsmothered\s+mate\b/i],
+  ['back-rank mate', /\bback[- ]rank\s+mate\b/i],
+  ['discovered attack', /\bdiscovered\s+(?:attack|check)\b/i],
+  ['double check', /\bdouble\s+check\b/i],
+  ['fork', /\bfork(?:s|ed|ing)?\b/i],
+  ['pin', /\b(?:a\s+pin|pins\s+the|pinned\s+to|pinned\s+(?:pawn|knight|bishop|rook|queen))\b/i],
+]
+
+function packetPositions(p: Packet, ponder?: PonderPriors): { initial?: Chess; all: Chess[] } {
+  const seen = new Set<string>()
+  const all: Chess[] = []
+  const addFen = (fen: string | undefined) => {
+    if (!fen || seen.has(fen)) return
+    seen.add(fen)
+    const pos = fromFen(fen)
+    if (pos) all.push(pos)
+  }
+  const initial = fromFen(p.position.fenBefore)
+  if (initial) {
+    seen.add(p.position.fenBefore)
+    all.push(initial)
+  }
+  const addLine = (moves?: Packet['best']['pv']) => {
+    if (!moves) return
+    for (const m of moves) {
+      addFen(m.fenBefore)
+      addFen(m.fenAfter)
+    }
+  }
+  addLine(p.best.pv)
+  if (p.played) {
+    addFen(p.played.fenBefore)
+    addFen(p.played.fenAfter)
+    addLine(p.played.reply)
+  }
+  if (p.tried) {
+    addFen(p.tried.fenBefore)
+    addFen(p.tried.fenAfter)
+    addLine(p.tried.reply)
+  }
+  if (p.threat) addLine(p.threat.line)
+  if (initial) {
+    const extraUcis = [
+      ...p.alternatives.map(a => a.uci),
+      ...p.holding.map(h => h.uci),
+      ...(ponder?.topHuman ? [ponder.topHuman.uci] : []),
+    ]
+    for (const raw of extraUcis) {
+      const move = parseUci(normalizeCastleUci(p.position.fenBefore, raw))
+      if (!move || !initial.isLegal(move)) continue
+      const next = initial.clone()
+      next.play(move)
+      all.push(next)
+    }
+  }
+  return { initial, all }
+}
+
+function pieceSquareViolations(summary: string, initial: Chess | undefined, positions: Chess[]): string[] {
+  if (!positions.length) return []
+  const rolesBySq = new Map<string, Set<Role>>()
+  for (const pos of positions) {
+    for (const [sq, piece] of pos.board) {
+      const name = makeSquare(sq)
+      let set = rolesBySq.get(name)
+      if (!set) {
+        set = new Set<Role>()
+        rolesBySq.set(name, set)
+      }
+      set.add(piece.role)
+    }
+  }
+  const out: string[] = []
+  const checked = new Set<string>()
+  PIECE_ON_SQ_RE.lastIndex = 0
+  for (const m of summary.matchAll(PIECE_ON_SQ_RE)) {
+    const role = (m[1] ?? m[3])?.toLowerCase() as Role | undefined
+    const sq = (m[2] ?? m[4])?.toLowerCase()
+    if (!role || !sq) continue
+    const key = `${role}@${sq}`
+    if (checked.has(key)) continue
+    checked.add(key)
+    if (rolesBySq.get(sq)?.has(role)) continue
+    const sqIdx = parseSquare(sq)
+    const initPiece = initial && sqIdx !== undefined ? initial.board.get(sqIdx) : undefined
+    out.push(
+      `wrong piece on ${sq}: claimed ${role}, but ${sq} ${initPiece ? `holds a ${initPiece.color} ${pieceName(initPiece.role)}` : 'is empty'} initially`,
+    )
+  }
+  return out
+}
+
+function captureClaimViolations(summary: string, p: Packet, initial?: Chess): string[] {
+  const grounded = new Set<Role>()
+  const actualCaptures: string[] = []
+  const seenCap = new Set<string>()
+  const addLine = (moves?: Packet['best']['pv']) => {
+    if (!moves) return
+    for (const m of moves) {
+      if (!m.captured) continue
+      grounded.add(m.captured)
+      const label = `${pieceName(m.captured)} on ${m.to}`
+      if (!seenCap.has(label)) {
+        seenCap.add(label)
+        actualCaptures.push(label)
+      }
+    }
+  }
+  addLine(p.best.pv)
+  if (p.played) {
+    if (p.played.captured) grounded.add(p.played.captured)
+    addLine(p.played.reply)
+  }
+  if (p.tried) {
+    if (p.tried.captured) grounded.add(p.tried.captured)
+    addLine(p.tried.reply)
+  }
+  if (p.threat) addLine(p.threat.line)
+  for (const c of p.certificates) {
+    if (c.type !== 'tactical') continue
+    for (const role of ['knight', 'bishop', 'rook', 'queen'] as const) {
+      if (new RegExp(`\\b${role}\\b`, 'i').test(c.text)) grounded.add(role)
+    }
+  }
+  const addLoose = (pos: Chess | undefined) => {
+    if (!pos) return
+    for (const l of [...looseList(pos, 'white'), ...looseList(pos, 'black')]) grounded.add(l.role)
+  }
+  addLoose(initial)
+  addLoose(fromFen(p.best.pv[0]?.fenAfter ?? ''))
+  if (p.played) addLoose(fromFen(p.played.fenAfter))
+  if (p.tried) addLoose(fromFen(p.tried.fenAfter))
+
+  const out: string[] = []
+  CAPTURE_CLAIM_RE.lastIndex = 0
+  for (const m of summary.matchAll(CAPTURE_CLAIM_RE)) {
+    const role = m[2]?.toLowerCase() as Role | undefined
+    if (!role || grounded.has(role)) continue
+    const prefix = summary.slice(Math.max(0, m.index - 24), m.index)
+    if (NEGATED_PREFIX_RE.test(prefix)) continue
+    out.push(
+      `ungrounded piece-win claim: "${m[0]}" (actual captures: ${actualCaptures.length ? actualCaptures.join(', ') : 'none'})`,
+    )
+  }
+  return out
+}
+
+function motifClaimViolations(summary: string, p: Packet, initial: Chess | undefined, positions: Chess[]): string[] {
+  const certified = new Set<MotifName>()
+  for (const c of p.certificates) {
+    if (c.motif) certified.add(c.motif)
+  }
+  const hasAnyPin = () => {
+    if (certified.has('pin')) return true
+    const check = [initial, ...positions.slice(0, 6)].filter((x): x is Chess => !!x)
+    return check.some(pos => pinsOf(pos, 'white').length > 0 || pinsOf(pos, 'black').length > 0)
+  }
+  const out: string[] = []
+  for (const [name, re] of MOTIF_PATTERNS) {
+    if (!re.test(summary)) continue
+    if (certified.has(name)) continue
+    if (name === 'pin' && hasAnyPin()) continue
+    out.push(`ungrounded motif claim: "${name}" is not present in this position`)
+  }
+  return out
+}
+
 export function validateCoachSummary(
   raw: unknown,
   p: Packet,
@@ -174,6 +353,11 @@ export function validateCoachSummary(
   if (p.threatStatus === 'certified' && NO_THREAT_CLAIM_RE.test(summary)) {
     v.push('claims no threat when a certified opponent threat exists')
   }
+
+  const { initial, all: positions } = packetPositions(p, ponder)
+  v.push(...pieceSquareViolations(summary, initial, positions))
+  v.push(...captureClaimViolations(summary, p, initial))
+  v.push(...motifClaimViolations(summary, p, initial, positions))
 
   if (frame.membership === 'best' && BEST_FRAME_FORBIDDEN.test(summary)) {
     v.push(`best frame violation: "${summary.match(BEST_FRAME_FORBIDDEN)![0]}"`)

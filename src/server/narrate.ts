@@ -1,5 +1,5 @@
 import { amount } from './amount'
-import { pieceName } from './facts'
+import { fromFen, looseList, pieceList, pieceName } from './facts'
 import { buildCoachSlots, templateFloor } from './floor'
 import { deltaText, solvingRefOf, type Packet, type SetMembership } from './packet'
 import type { PonderPriors } from './ponderPriors'
@@ -32,7 +32,7 @@ export const MODELS = {
 } as const
 
 export const BUDGET_USD = 0.05
-export const MAX_CALLS = 2
+export const MAX_CALLS = 3
 
 export interface NarrateOptions {
   fast?: boolean
@@ -44,7 +44,9 @@ export const SYSTEM_V3 = [
   'Write 2 to 3 short plain-English sentences (6 to 95 words total) as {"summary": "..."}.',
   'Adapt your vocabulary to band: beginner uses everyday piece names and concrete threats with no jargon; club uses clear tactical and positional reasons; advanced uses crisp calculation and forcing alternatives.',
   'Respect the solve frame: in miss, explain concretely why the tried or game move failed (or if tried.label is "good", note that it is playable while the puzzle asks for best.san) and state the best move (or holding move) and why it works; in best, affirm the found move without praise words and explain why it works (never say "best was", "cost you", "you missed", "you hung", or "gave away"); in set, confirm the solving move works while noting the engine top choice (never say "cost you", "your move fails", "blundered", or "missed the win").',
-  'Use only the concrete facts given in steps, motifs, threat, features, and eval verdicts. Never guess which piece is on a square or what piece a capture takes; only name captures and pieces explicitly shown in steps, threat, or motifs.',
+  'Use only the concrete facts given in position.pieces, hangingBefore, tacticalEffect, leftHanging, steps, captures, motifs, threat, features, and eval verdicts.',
+  'Only name a piece on a square if it actually stands there in position.pieces, steps, motifs, or threat. Only claim a move wins or loses a piece type if that piece appears in captures, hangingBefore, tacticalEffect, leftHanging, threat, or motifs.',
+  'Only name a tactical motif (fork, pin, skewer, discovered attack, double check, back-rank mate, smothered mate, trapped piece) if it appears in motifs.',
   'If engineNote is present, explain the stored puzzle line neutrally without claiming it is the only winning move.',
   'When ponder data is present and shows a clear human decoy or rating gap between userElo and masterElo, you may briefly weave in that human insight.',
   'Cite only moves present in the provided lines using standard algebraic notation (such as Nc7+, O-O, exd5). Never write raw UCI coordinates like d5c7.',
@@ -78,6 +80,14 @@ function describeMoves(moves: Packet['best']['pv']): string[] {
   })
 }
 
+function capturesOf(moves: Packet['best']['pv']): string[] {
+  const out: string[] = []
+  for (const m of moves) {
+    if (m.captured) out.push(`${pieceName(m.captured)} on ${m.to}`)
+  }
+  return out
+}
+
 function threatConsequenceText(p: Packet): string {
   const t = p.threat!
   const head = t.line[0]
@@ -105,6 +115,30 @@ export function coachContext(p: Packet, frame: FrameContext = MISS_FRAME, ponder
   const engineDisagrees = p.meta.certification.refusals.includes('engine best move is not the puzzle answer')
   const showPlayed = frame.membership === 'miss' && !!p.played
 
+  const playerColor = p.position.playerColor
+  const oppColor = playerColor === 'white' ? 'black' : 'white'
+  const beforePos = fromFen(p.position.fenBefore)
+  const loosePlayerBefore = beforePos ? looseList(beforePos, playerColor) : []
+  const looseOppBefore = beforePos ? looseList(beforePos, oppColor) : []
+  const afterBestPos = fromFen(p.best.pv[0]?.fenAfter ?? '')
+  const loosePlayerAfterBest = afterBestPos ? looseList(afterBestPos, playerColor) : []
+  const looseOppAfterBest = afterBestPos ? looseList(afterBestPos, oppColor) : []
+  const savedByBest = loosePlayerBefore
+    .filter(b => !loosePlayerAfterBest.some(a => a.square === b.square && a.role === b.role))
+    .map(l => `saves the ${pieceName(l.role)} on ${l.square}`)
+  const newlyLooseOpp = looseOppAfterBest
+    .filter(a => !looseOppBefore.some(b => b.square === a.square && b.role === a.role))
+    .map(l => l.text)
+  const tacticalEffect = [...savedByBest, ...newlyLooseOpp]
+
+  const leftHangingAfter = (fenAfter: string) => {
+    const afterPos = fromFen(fenAfter)
+    if (!afterPos) return []
+    return looseList(afterPos, playerColor)
+      .filter(a => !loosePlayerBefore.some(b => b.square === a.square && b.role === a.role))
+      .map(l => l.text)
+  }
+
   return {
     band: p.context.band,
     frame: frame.membership,
@@ -112,12 +146,21 @@ export function coachContext(p: Packet, frame: FrameContext = MISS_FRAME, ponder
     canSayMate: anyMate,
     ...(engineDisagrees ? { engineNote: 'Stockfish prefers another move at this depth; explain the stored puzzle line neutrally without claiming it is uniquely best.' } : {}),
     position: {
-      side: p.position.playerColor,
-      opponent: p.position.playerColor === 'white' ? 'black' : 'white',
+      side: playerColor,
+      opponent: oppColor,
       moveNumber: p.position.moveNumber,
       phase: p.position.phase,
       inCheck: p.position.check.before,
       evalBefore: p.eval.verdict.before,
+      ...(beforePos ? { pieces: pieceList(beforePos) } : {}),
+      ...(loosePlayerBefore.length || looseOppBefore.length
+        ? {
+            hangingBefore: {
+              player: loosePlayerBefore.map(l => l.text),
+              opponent: looseOppBefore.map(l => l.text),
+            },
+          }
+        : {}),
       ...(p.context.opening ? { opening: p.context.opening } : {}),
       ...(p.position.drawRule ? { drawRule: p.position.drawRule } : {}),
     },
@@ -131,6 +174,8 @@ export function coachContext(p: Packet, frame: FrameContext = MISS_FRAME, ponder
           mate: p.played!.reply.some(r => r.mate),
           refutationLine: p.played!.reply.slice(0, 5).map(r => r.san),
           steps: describeMoves([p.played!, ...p.played!.reply.slice(0, 4)]),
+          captures: capturesOf(p.played!.reply.slice(0, 4)),
+          leftHanging: leftHangingAfter(p.played!.fenAfter),
         }
       : null,
     tried: p.tried
@@ -141,6 +186,8 @@ export function coachContext(p: Packet, frame: FrameContext = MISS_FRAME, ponder
           mate: p.tried.reply.some(r => r.mate),
           refutationLine: p.tried.reply.slice(0, 5).map(r => r.san),
           steps: describeMoves([p.tried, ...p.tried.reply.slice(0, 4)]),
+          captures: capturesOf(p.tried.reply.slice(0, 4)),
+          leftHanging: leftHangingAfter(p.tried.fenAfter),
         }
       : null,
     best: {
@@ -152,6 +199,8 @@ export function coachContext(p: Packet, frame: FrameContext = MISS_FRAME, ponder
       materialGainAfterLine: p.best.materialAfterPv,
       line: p.best.pv.slice(0, 5).map(m => m.san),
       steps: describeMoves(p.best.pv.slice(0, 5)),
+      captures: capturesOf(p.best.pv.slice(0, 5)),
+      ...(tacticalEffect.length ? { tacticalEffect } : {}),
     },
     holding: p.holding.map(h => h.san),
     alternatives: p.alternatives.map(a => ({
@@ -294,30 +343,38 @@ export async function narrate(
     }
   }
 
-  const repairPrompt = [
-    `Position context:\n${ctx}`,
-    `Your previous draft:\n${JSON.stringify(draft ?? null)}`,
-    `Fix every listed violation and return {"summary": "..."}:\n- ${firstVerdict.violations.slice(0, 20).join('\n- ')}`,
-  ].join('\n\n')
+  let lastDraft = draft
+  let lastVerdict = firstVerdict
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const repairPrompt = [
+      `Position context:\n${ctx}`,
+      `Your previous draft:\n${JSON.stringify(lastDraft ?? null)}`,
+      `Fix every listed violation and return {"summary": "..."}:\n- ${lastVerdict.violations.slice(0, 20).join('\n- ')}`,
+    ].join('\n\n')
 
-  const repaired = await ask('repair', repairPrompt)
-  const repairVerdict = validateCoachSummary(repaired, p, frame, opts.ponder)
-  if (!repairVerdict.ok) {
-    return {
-      ...floor(`repair failed: ${repairVerdict.violations.slice(0, 3).join('; ')}`),
-      draftLints: repairVerdict.violations,
+    const prevCalls = calls
+    const repaired = await ask('repair', repairPrompt)
+    if (repaired === undefined && calls === prevCalls) break
+    const repairVerdict = validateCoachSummary(repaired, p, frame, opts.ponder)
+    if (repairVerdict.ok) {
+      return {
+        slots: buildCoachSlots(repairVerdict.summary!, p),
+        source: 'model',
+        calls,
+        cost,
+        models,
+        frame: frame.membership,
+        path: 'repair',
+        summary: repairVerdict.summary,
+        draftLints: firstVerdict.violations,
+      }
     }
+    lastDraft = repaired
+    lastVerdict = repairVerdict
   }
 
   return {
-    slots: buildCoachSlots(repairVerdict.summary!, p),
-    source: 'model',
-    calls,
-    cost,
-    models,
-    frame: frame.membership,
-    path: 'repair',
-    summary: repairVerdict.summary,
-    draftLints: firstVerdict.violations,
+    ...floor(`repair failed: ${lastVerdict.violations.slice(0, 3).join('; ')}`),
+    draftLints: lastVerdict.violations,
   }
 }

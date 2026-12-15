@@ -297,7 +297,7 @@ describe('POST /api/explain with a model', () => {
     expect(data.slots.find(s => s.slot === 'why')?.text).toBe(goodSummary)
     expect(data.slots.find(s => s.slot === 'pattern')?.text).toBe('Fork')
     expect(passes).toEqual(['@cf/google/gemma-4-26b-a4b-it:json_object'])
-    expect(stored()).toEqual([{ key: expect.stringMatching(/^why\/p3\.1\/18\/[0-9a-f]{64}$/), ttl: 30 * 86400 }])
+    expect(stored()).toEqual([{ key: expect.stringMatching(/^why\/p3\.2\/18\/[0-9a-f]{64}$/), ttl: 30 * 86400 }])
   })
 
   it('falls back to OpenRouter when env.AI is absent and floors cleanly when neither is configured', async () => {
@@ -351,11 +351,11 @@ describe('POST /api/explain with a model', () => {
     expect(stored()).toHaveLength(1)
   })
 
-  it('returns 502 after the 1-repair retry fails and does not store anything', async () => {
-    model([badSummary, ungroundedSummary])
+  it('returns 502 after 2 repair retries fail and does not store anything', async () => {
+    model([badSummary, ungroundedSummary, ungroundedSummary])
     const res = await post('/api/explain', forkReport())
     expect(res.status).toBe(502)
-    expect(passes).toHaveLength(2)
+    expect(passes).toHaveLength(3)
     expect(await res.json()).toEqual({ error: "Couldn't generate an explanation right now. Try again." })
     expect(stored()).toEqual([])
   })

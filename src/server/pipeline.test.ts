@@ -429,6 +429,39 @@ describe('move extraction and coach validator', () => {
       ),
     ).toMatchObject({ ok: true, violations: [] })
   })
+
+  it('rejects wrong piece-on-square claims with the actual square occupant', () => {
+    const v = validateCoachSummary(
+      { summary: 'In the game, Ke2 missed Nc7+, winning the bishop on a8 after Kd7.' },
+      p,
+    )
+    expect(v.ok).toBe(false)
+    expect(v.violations.some(msg => msg.includes('a8') && msg.includes('black rook'))).toBe(true)
+  })
+
+  it('rejects invented piece captures while allowing negated capture phrases', () => {
+    const invented = validateCoachSummary(
+      { summary: 'In the game, Ke2 missed Nc7+, which wins the queen after Kd7.' },
+      p,
+    )
+    expect(invented.ok).toBe(false)
+    expect(invented.violations.some(msg => msg.includes('capture') && msg.includes('queen'))).toBe(true)
+
+    const negated = validateCoachSummary(
+      { summary: 'In the game, Ke2 missed Nc7+, winning the rook on a8 without losing the knight.' },
+      p,
+    )
+    expect(negated).toMatchObject({ ok: true, violations: [] })
+  })
+
+  it('rejects ungrounded tactical motif claims', () => {
+    const v = validateCoachSummary(
+      { summary: 'In the game, Ke2 missed Nc7+, setting up a skewer against e8 and a8.' },
+      p,
+    )
+    expect(v.ok).toBe(false)
+    expect(v.violations.some(msg => msg.includes('skewer'))).toBe(true)
+  })
 })
 
 describe('narrator pipeline', () => {
@@ -463,12 +496,30 @@ describe('narrator pipeline', () => {
     expect(n.draftLints).toContain('ungrounded move: Qa1')
   })
 
-  it('falls back to deterministic floor after failed repair or in fast mode', async () => {
+  it('recovers on the second repair pass with updated violations', async () => {
+    const calls: LlmCall[] = []
+    const replies = [
+      { summary: 'In the game, Ke2 missed Nc7+, winning the bishop on a8 after Kd7.' },
+      { summary: 'In the game, Ke2 missed Nc7+, setting up a skewer on a8 after Kd7.' },
+      { summary: validSummary },
+    ]
+    const call: Caller = async c => {
+      calls.push(c)
+      return { json: replies.shift(), cost: 0.001, model: c.model }
+    }
+    const n = await narrate(p, call)
+    expect(n).toMatchObject({ source: 'model', path: 'repair', calls: 3, summary: validSummary })
+    expect(calls.map(c => c.pass)).toEqual(['draft', 'repair', 'repair'])
+    expect(calls[1]!.user).toContain('black rook')
+    expect(calls[2]!.user).toContain('skewer')
+  })
+
+  it('falls back to deterministic floor after failed repairs or in fast mode', async () => {
     const bad = { summary: 'Ke2 was bad.' }
     const call: Caller = async c => ({ json: bad, cost: 0.001, model: c.model })
 
     const repairedFail = await narrate(p, call)
-    expect(repairedFail).toMatchObject({ source: 'floor', path: 'floor', calls: 2 })
+    expect(repairedFail).toMatchObject({ source: 'floor', path: 'floor', calls: 3 })
     expect(repairedFail.reason).toMatch(/repair failed/)
 
     const fastFail = await narrate(p, call, { membership: 'miss' }, { fast: true })
@@ -530,10 +581,15 @@ describe('narrator pipeline', () => {
     expect(n).toMatchObject({ source: 'model', path: 'one-pass', summary })
   })
 
-  it('grounds coachContext with annotated side/capture steps and omits played in best frame', () => {
+  it('grounds coachContext with piece map, hanging pieces, tactical effect, and omits played in best frame', () => {
     const missCtx = coachContext(p, MISS_FRAME_COPY)
     expect(missCtx.position.side).toBe('white')
     expect(missCtx.position.opponent).toBe('black')
+    expect(missCtx.position.pieces).toContain('Nd5')
+    expect(missCtx.position.pieces).toContain('Ra8')
+    expect(JSON.stringify(missCtx)).not.toContain(p.position.fenBefore)
+    expect(missCtx.best.captures).toEqual(['rook on a8'])
+    expect(missCtx.best.tacticalEffect?.join(' ')).toMatch(/rook on a8/)
     expect(missCtx.best.steps).toEqual(['White: Nc7+ (check)', 'Black: Kd7', 'White: Nxa8 (captures rook on a8)'])
     expect(missCtx.played?.steps[0]).toBe('White: Ke2')
     expect(missCtx.played?.steps[1]).toBe('Black: Ra2+ (check)')
